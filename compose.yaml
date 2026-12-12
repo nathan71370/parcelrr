@@ -1,0 +1,51 @@
+# Parcelrr, the simplest way: one container, the prebuilt image, port 3000.
+#
+#   cp .env.example .env      fill in your mailbox, then
+#   docker compose up -d      and open http://localhost:3000
+#
+# Parcelrr has NO login: anyone who can reach this port reads and changes everything.
+# Keep it on your local network or behind a VPN; never expose it to the Internet as is.
+# Behind Traefik, use compose.traefik.yaml instead.
+services:
+  parcelrr:
+    image: ghcr.io/nathan71370/parcelrr:latest
+    container_name: parcelrr
+    restart: unless-stopped
+    ports:
+      - "${PARCELRR_PORT:-3000}:3000"
+    environment: &environment
+      # Time zone that decides what "today" is (IANA name), and language of notifications (en or fr).
+      PARCELRR_TZ: "${PARCELRR_TZ:-Europe/Paris}"
+      PARCELRR_LANG: "${PARCELRR_LANG:-en}"
+      # The mailbox to read (IMAP, read-only). Off while one of the three is empty.
+      IMAP_HOST: "${IMAP_HOST:-}"
+      IMAP_PORT: "${IMAP_PORT:-993}"
+      IMAP_USER: "${IMAP_USER:-}"
+      IMAP_PASSWORD: "${IMAP_PASSWORD:-}"
+      IMAP_MAILBOX: "${IMAP_MAILBOX:-INBOX}"
+      MAIL_LOOKBACK_DAYS: "${MAIL_LOOKBACK_DAYS:-14}"
+      CHECK_INTERVAL_MINUTES: "${CHECK_INTERVAL_MINUTES:-10}"
+      DELIVERED_KEEP_DAYS: "${DELIVERED_KEEP_DAYS:-14}"
+      # Live tracking: La Poste's free API answers for Colissimo, Chronopost and tracked letters.
+      LAPOSTE_API_KEY: "${LAPOSTE_API_KEY:-}"
+      # Notifications, each optional: every channel filled in receives them.
+      GOTIFY_URL: "${GOTIFY_URL:-}"
+      GOTIFY_TOKEN: "${GOTIFY_TOKEN:-}"
+      GOTIFY_PRIORITY: "${GOTIFY_PRIORITY:-5}"
+      NTFY_URL: "${NTFY_URL:-}"
+      NTFY_TOKEN: "${NTFY_TOKEN:-}"
+      APPRISE_URL: "${APPRISE_URL:-}"
+      WEBHOOK_URL: "${WEBHOOK_URL:-}"
+      WEBHOOK_AUTHORIZATION: "${WEBHOOK_AUTHORIZATION:-}"
+      # AI reading of unclear mails, optional: Claude (Anthropic API) or any OpenAI-compatible service.
+      LLM_PROVIDER: "${LLM_PROVIDER:-}"
+      LLM_BASE_URL: "${LLM_BASE_URL:-https://api.groq.com/openai/v1}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
+      LLM_MODEL: "${LLM_MODEL:-}"
+      # MCP server on /mcp for an AI assistant, optional: off while the token is empty.
+      MCP_TOKEN: "${MCP_TOKEN:-}"
+    volumes:
+      - parcelrr-data:/data
+
+volumes:
+  parcelrr-data:

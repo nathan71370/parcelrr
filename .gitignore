@@ -1,0 +1,8 @@
+node_modules
+dist
+data
+.superpowers
+*.tsbuildinfo
+.DS_Store
+.env
+docs/superpowers

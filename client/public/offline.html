@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Offline, Parcelrr</title>
+    <style>
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; font-family: system-ui, sans-serif; text-align: center; background: #ffffff; color: #0a0a0a; }
+      h1 { font-size: 1.8rem; margin: 0 0 8px; }
+      p { color: #666666; max-width: 34ch; margin: 0 auto; line-height: 1.5; }
+      a { display: inline-block; margin-top: 28px; padding: 10px 18px; border-radius: 10px; background: #0a0a0a; color: #ffffff; font-weight: 600; text-decoration: none; }
+      @media (prefers-color-scheme: dark) { body { background: #000000; color: #ffffff; } p { color: #a3a3a3; } a { background: #ffffff; color: #000000; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1 id="title">No connection</h1>
+      <p id="text">Parcelrr needs the network to show your parcels. They will be back as soon as you are online again.</p>
+      <a id="retry" href="/">Try again</a>
+    </main>
+    <script>
+      (function () {
+        var l = null;
+        try { l = localStorage.getItem('parcelrr-lang'); } catch (e) {}
+        if (l !== 'fr' && l !== 'en') l = /^fr\b/i.test(navigator.language || '') ? 'fr' : 'en';
+        if (l !== 'fr') return;
+        document.documentElement.lang = 'fr';
+        document.title = 'Hors ligne, Parcelrr';
+        document.getElementById('title').textContent = 'Pas de connexion';
+        document.getElementById('text').textContent = 'Parcelrr a besoin du réseau pour afficher tes colis. Ils reviennent dès que tu es reconnecté.';
+        document.getElementById('retry').textContent = 'Réessayer';
+      })();
+    </script>
+  </body>
+</html>

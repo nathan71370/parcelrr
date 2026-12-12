@@ -1,0 +1,143 @@
+<div align="center">
+
+<img src="client/public/icons/icon-192.png" width="96" alt="" />
+
+# Parcelrr
+
+**Your parcels, found in your mail and followed to your door.**
+
+A small self-hosted app that reads your mailbox, finds the parcels on their way, follows them and tells you when one arrives.
+
+[![Docker image](https://github.com/nathan71370/parcelrr/actions/workflows/docker.yml/badge.svg)](https://github.com/nathan71370/parcelrr/actions/workflows/docker.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-black)](LICENSE)
+
+<a href="https://buymeacoffee.com/AzRoDoRzA"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="40"></a>
+
+</div>
+
+![The list of parcels: two arriving today, one to collect, three on the way, two delivered](docs/screenshots/parcels.png)
+
+## What it does
+
+- **Finds parcels in your mail.** Parcelrr reads your mailbox over IMAP, read-only, and picks up the tracking links and tracking numbers of shipping mails: carrier, number, shop, announced delivery day. Nothing to type, nothing to forward. It never marks a mail as read, moves or deletes one, and it stores none.
+- **Follows them.** Colissimo, Chronopost and La Poste tracked letters are asked live through La Poste's free API. Every other carrier is followed through the mails it sends you ("shipped", "out for delivery", "ready to collect", "delivered"). Carriers are small modules: adding one that has an API is one file.
+- **Knows the carriers you use.** Colissimo, Chronopost, La Poste, Mondial Relay, DPD, DHL, UPS, GLS, FedEx, Colis Privé, Relais Colis and Amazon's own deliveries are recognised from their links and number shapes, even behind a shop's click tracker.
+- **Tells you.** Notifications on Gotify, ntfy, any service Apprise knows, or a plain webhook: new parcel, out for delivery, ready at a pickup point, delivered, problem. You choose which ones in the app.
+- **Answers "what arrives today?"** on the first screen, on `/api/today` for a morning summary, and to an AI assistant through its MCP server.
+- **Optional AI reading.** With an API key (Claude or any OpenAI-compatible service), shipping mails the rules cannot fully read are also read by an LLM. Whatever it answers is checked against the mail: a number that is not written in the mail is thrown away.
+- **Small.** One container, one SQLite file, no account. French and English, light and dark, installable on a phone.
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/parcel.png" alt="A parcel: its status, tracking number, link and history" /></td>
+    <td><img src="docs/screenshots/settings.png" alt="Settings: mailbox, live tracking, notification choices, assistant" /></td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/dark.png" alt="The same list in dark mode" /></td>
+    <td align="center"><img src="docs/screenshots/phone.png" width="260" alt="The list of parcels on a phone" /></td>
+  </tr>
+</table>
+
+## Install
+
+```sh
+curl -O https://raw.githubusercontent.com/nathan71370/parcelrr/main/compose.yaml
+curl -o .env https://raw.githubusercontent.com/nathan71370/parcelrr/main/.env.example
+# fill in your mailbox in .env, then
+docker compose up -d
+```
+
+Then open <http://localhost:3000>.
+
+> [!WARNING]
+> Parcelrr has **no login**: anyone who can reach it reads and changes everything. Keep it on your local network or
+> behind a VPN, or put an authentication proxy in front of it. Never expose it to the Internet as is.
+
+Behind Traefik, use [`compose.traefik.yaml`](compose.traefik.yaml) and set `PARCELRR_HOST`. To build the image yourself,
+add [`compose.build.yaml`](compose.build.yaml).
+
+### Your mailbox
+
+Any IMAP mailbox works. For Gmail: `IMAP_HOST=imap.gmail.com`, your address as `IMAP_USER`, and an
+[app password](https://myaccount.google.com/apppasswords) as `IMAP_PASSWORD` (not your account password).
+
+The first reading goes back `MAIL_LOOKBACK_DAYS` days and fills the list without sending a notification for each old
+parcel. After that, new mails are read every `CHECK_INTERVAL_MINUTES` minutes.
+
+### Configuration
+
+Everything is set through environment variables; [`.env.example`](.env.example) explains each one.
+
+| Variable | What it does | Default |
+| --- | --- | --- |
+| `IMAP_HOST`, `IMAP_PORT`, `IMAP_USER`, `IMAP_PASSWORD` | The mailbox to read. Mail reading is off while one is empty. | port `993` |
+| `IMAP_MAILBOX` | Folder to read. | `INBOX` |
+| `MAIL_LOOKBACK_DAYS` | How far back the first reading goes. | `14` |
+| `CHECK_INTERVAL_MINUTES` | How often mails and carriers are checked. | `10` |
+| `DELIVERED_KEEP_DAYS` | Delivered parcels are archived after this long. | `14` |
+| `LAPOSTE_API_KEY` | Live tracking of Colissimo, Chronopost and tracked letters. Free key on [developer.laposte.fr](https://developer.laposte.fr) ("Suivi v2"). | off |
+| `GOTIFY_URL`, `GOTIFY_TOKEN`, `GOTIFY_PRIORITY` | Notifications on Gotify (an application token). | off, priority `5` |
+| `NTFY_URL`, `NTFY_TOKEN` | Notifications on ntfy: the full topic address, and a token if the topic is protected. | off |
+| `APPRISE_URL` | Notifications through an [Apprise API](https://github.com/caronc/apprise-api) server (its `/notify/…` address). | off |
+| `WEBHOOK_URL`, `WEBHOOK_AUTHORIZATION` | A JSON `POST` `{event, title, message, url, parcel}` to any address. | off |
+| `LLM_API_KEY`, `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_MODEL` | AI reading of unclear mails: an Anthropic key, or any OpenAI-compatible service. The text of shipping mails is then sent to that service. | off |
+| `MCP_TOKEN` | Switches on the MCP server on `/mcp`. | off |
+| `PARCELRR_TZ` | Time zone that decides what "today" is. | `Europe/Paris` |
+| `PARCELRR_LANG` | Language of notifications, `en` or `fr`. | `en` |
+
+Which events send a notification is chosen in the app, under Settings, where a button sends a test.
+
+### API
+
+No token, like the rest of the app: the network is the protection.
+
+- `GET /api/today`: what is expected today, `{today, arriving, pickup, problems}`. Made for a morning summary.
+- `GET /api/parcels`, `GET /api/parcels?number=…`, `GET /api/parcels/:id` (with its history).
+- `POST /api/parcels` `{number | url, carrier?, title?, expectedDate?}`, `PATCH` and `DELETE /api/parcels/:id`.
+- `POST /api/refresh`: read the mailbox and ask the carriers now.
+
+### MCP server
+
+Set `MCP_TOKEN` (for example `openssl rand -hex 32`) and point an assistant to `https://your-host/mcp` (Streamable
+HTTP) with the header `Authorization: Bearer <token>`. With Claude Code:
+
+```sh
+claude mcp add --transport http parcelrr https://your-host/mcp --header "Authorization: Bearer <token>"
+```
+
+Tools: `parcels_today`, `list_parcels`, `get_parcel`, `add_parcel`, `update_parcel`, `remove_parcel`, `refresh`.
+
+## Adding a carrier
+
+Carriers live in [`server/src/carriers/index.ts`](server/src/carriers/index.ts): the links and number shapes that
+identify the carrier, and the address of its tracking page. A carrier with an API also gets a tracker, a function that
+takes a number and returns a status and events ([`laposte.ts`](server/src/carriers/laposte.ts) is the model). Pull
+requests are welcome.
+
+## Development
+
+Node 26 or later.
+
+```sh
+npm install
+npm run seed     # demo parcels (npm run seed fr for French)
+npm run dev      # http://localhost:5192, API on 3012
+npm test
+```
+
+The server is Hono on Node with the built-in SQLite; the client is React and Vite with
+[Inkrr](https://github.com/nathan71370/inkrr).
+
+## Support
+
+Parcelrr is free and stays that way. If it is useful to you, you can buy me a coffee.
+
+<a href="https://buymeacoffee.com/AzRoDoRzA"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="48"></a>
+
+## Trademarks
+
+Carrier names are the trademarks of their owners. Parcelrr is not affiliated with any of them.
+
+## License
+
+[MIT](LICENSE), nathan71370 and Parcelrr contributors.

@@ -1,0 +1,52 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+export function openDb(path: string): DatabaseSync {
+  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON;');
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS parcels (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      -- tracking number, upper case; NULL when only a link is known
+      number TEXT COLLATE NOCASE,
+      carrier TEXT NOT NULL DEFAULT 'other',
+      title TEXT,
+      merchant TEXT,
+      url TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      expected_date TEXT,
+      delivered_date TEXT,
+      last_event TEXT,
+      last_event_at INTEGER,
+      pickup_point TEXT,
+      source TEXT NOT NULL DEFAULT 'manual',
+      archived INTEGER NOT NULL DEFAULT 0,
+      check_error TEXT,
+      checked_at INTEGER,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS parcels_number ON parcels(number) WHERE number IS NOT NULL;
+    -- What happened to a parcel: carrier scans, mails received, changes made by hand.
+    CREATE TABLE IF NOT EXISTS events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      parcel_id INTEGER NOT NULL REFERENCES parcels(id) ON DELETE CASCADE,
+      at INTEGER NOT NULL,
+      status TEXT,
+      text TEXT NOT NULL,
+      source TEXT NOT NULL,
+      UNIQUE (parcel_id, at, text)
+    );
+    CREATE INDEX IF NOT EXISTS events_parcel ON events(parcel_id, at);
+    -- Shared settings (notification choices) and the mail reader's bookmark.
+    CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  `);
+  return db;
+}
+
+export const getSetting = (db: DatabaseSync, key: string): string | null => (db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined)?.value ?? null;
+export const setSetting = (db: DatabaseSync, key: string, value: string): void => {
+  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+};

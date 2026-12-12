@@ -1,0 +1,68 @@
+# Parcelrr behind Traefik: no published port, Traefik routes the hostname to the container.
+#
+#   PARCELRR_HOST=parcels.example.com docker compose -f compose.traefik.yaml up -d
+#
+# Settings (in a .env file next to this one, or in the environment):
+#   PARCELRR_HOST          required, the hostname to serve
+#   TRAEFIK_NETWORK      Traefik's external Docker network (default: traefik)
+#   TRAEFIK_ENTRYPOINT   HTTPS entrypoint (default: websecure)
+#
+# Parcelrr has NO login: only route it on a Traefik reachable from your private network
+# or your VPN, or add an authentication middleware (basicAuth, forwardAuth…).
+services:
+  parcelrr:
+    image: ghcr.io/nathan71370/parcelrr:latest
+    container_name: parcelrr
+    restart: unless-stopped
+    environment:
+      # Time zone that decides what "today" is (IANA name), and language of notifications (en or fr).
+      PARCELRR_TZ: "${PARCELRR_TZ:-Europe/Paris}"
+      PARCELRR_LANG: "${PARCELRR_LANG:-en}"
+      # The mailbox to read (IMAP, read-only). Off while one of the three is empty.
+      IMAP_HOST: "${IMAP_HOST:-}"
+      IMAP_PORT: "${IMAP_PORT:-993}"
+      IMAP_USER: "${IMAP_USER:-}"
+      IMAP_PASSWORD: "${IMAP_PASSWORD:-}"
+      IMAP_MAILBOX: "${IMAP_MAILBOX:-INBOX}"
+      MAIL_LOOKBACK_DAYS: "${MAIL_LOOKBACK_DAYS:-14}"
+      CHECK_INTERVAL_MINUTES: "${CHECK_INTERVAL_MINUTES:-10}"
+      DELIVERED_KEEP_DAYS: "${DELIVERED_KEEP_DAYS:-14}"
+      # Live tracking: La Poste's free API answers for Colissimo, Chronopost and tracked letters.
+      LAPOSTE_API_KEY: "${LAPOSTE_API_KEY:-}"
+      # Notifications, each optional: every channel filled in receives them.
+      GOTIFY_URL: "${GOTIFY_URL:-}"
+      GOTIFY_TOKEN: "${GOTIFY_TOKEN:-}"
+      GOTIFY_PRIORITY: "${GOTIFY_PRIORITY:-5}"
+      NTFY_URL: "${NTFY_URL:-}"
+      NTFY_TOKEN: "${NTFY_TOKEN:-}"
+      APPRISE_URL: "${APPRISE_URL:-}"
+      WEBHOOK_URL: "${WEBHOOK_URL:-}"
+      WEBHOOK_AUTHORIZATION: "${WEBHOOK_AUTHORIZATION:-}"
+      # AI reading of unclear mails, optional: Claude (Anthropic API) or any OpenAI-compatible service.
+      LLM_PROVIDER: "${LLM_PROVIDER:-}"
+      LLM_BASE_URL: "${LLM_BASE_URL:-https://api.groq.com/openai/v1}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
+      LLM_MODEL: "${LLM_MODEL:-}"
+      # MCP server on /mcp for an AI assistant, optional: off while the token is empty.
+      MCP_TOKEN: "${MCP_TOKEN:-}"
+    volumes:
+      - parcelrr-data:/data
+    networks:
+      - traefik
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-traefik}"
+      - "traefik.http.routers.parcelrr.rule=Host(`${PARCELRR_HOST:?Set PARCELRR_HOST, the hostname for Parcelrr}`)"
+      - "traefik.http.routers.parcelrr.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.parcelrr.tls=true"
+      # If your Traefik gets its certificates from a resolver (Let's Encrypt…), uncomment and name it:
+      # - "traefik.http.routers.parcelrr.tls.certresolver=letsencrypt"
+      - "traefik.http.services.parcelrr.loadbalancer.server.port=3000"
+
+volumes:
+  parcelrr-data:
+
+networks:
+  traefik:
+    external: true
+    name: "${TRAEFIK_NETWORK:-traefik}"
