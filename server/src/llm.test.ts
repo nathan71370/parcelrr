@@ -9,11 +9,11 @@ const mail: Mail = { from: { name: 'Atelier Machin', address: 'bonjour@machin.ex
 test('the answer is kept only where the mail confirms it', () => {
   assert.deepEqual(extractParcels(mail), []);
   const found = mergeAnswer({ parcels: [
-    { trackingNumber: '12345678901', carrier: 'gls', trackingUrl: 'https://machin.example/suivi/abc', merchant: 'Atelier Machin', status: 'in_transit', expectedDate: '2026-12-11' },
+    { trackingNumber: '12345678901', carrier: 'gls', trackingUrl: 'https://machin.example/suivi/abc', merchant: 'Atelier Machin', status: 'in_transit', code: null, pickupPoint: null, expectedDate: '2026-12-11' },
     { trackingNumber: '99999999999', carrier: 'gls', trackingUrl: '', merchant: '', status: '', expectedDate: '' },
     { trackingNumber: '12345678901', carrier: 'gls', trackingUrl: 'https://evil.example/', merchant: '', status: 'teleported', expectedDate: '1999-01-01' },
   ] }, mail, []);
-  assert.deepEqual(found, [{ number: '12345678901', carrier: 'gls', url: 'https://gls-group.com/FR/fr/suivi-colis/?match=12345678901', merchant: 'Atelier Machin', status: 'in_transit', expectedDate: '2026-12-11' }]);
+  assert.deepEqual(found, [{ number: '12345678901', carrier: 'gls', url: 'https://gls-group.com/FR/fr/suivi-colis/?match=12345678901', merchant: 'Atelier Machin', status: 'in_transit', code: null, pickupPoint: null, expectedDate: '2026-12-11' }]);
   assert.deepEqual(mergeAnswer(null, mail, []), []);
   assert.deepEqual(mergeAnswer('nonsense', mail, []), []);
 });

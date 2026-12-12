@@ -11,14 +11,14 @@ import { DEFAULT_NOTIFY, isFinal, isStatus, NOTIFY_KINDS, parcelName, STATUSES, 
 
 type Row = {
   id: number; number: string | null; carrier: string; title: string | null; merchant: string | null; url: string | null; status: string;
-  expected_date: string | null; delivered_date: string | null; last_event: string | null; last_event_at: number | null; pickup_point: string | null;
+  expected_date: string | null; delivered_date: string | null; last_event: string | null; last_event_at: number | null; pickup_point: string | null; code: string | null;
   source: string; archived: number; check_error: string | null; checked_at: number | null; created_at: number; updated_at: number;
 };
 
 const toParcel = (r: Row, ctx: Ctx): Parcel => ({
   id: r.id, number: r.number, carrier: r.carrier, title: r.title, merchant: r.merchant, url: r.url,
   status: isStatus(r.status) ? r.status : 'pending',
-  expectedDate: r.expected_date, deliveredDate: r.delivered_date, lastEvent: r.last_event, lastEventAt: r.last_event_at, pickupPoint: r.pickup_point,
+  expectedDate: r.expected_date, deliveredDate: r.delivered_date, lastEvent: r.last_event, lastEventAt: r.last_event_at, pickupPoint: r.pickup_point, code: r.code,
   source: r.source === 'mail' || r.source === 'assistant' ? r.source : 'manual',
   archived: !!r.archived,
   live: !!r.number && !!trackerFor(r.carrier, ctx.trackers),
@@ -65,6 +65,7 @@ export async function notifyParcel(ctx: Ctx, p: Parcel, kind: NotifyKind): Promi
   const name = nameOf(p);
   const lines: string[] = [];
   if (kind !== 'new' && p.lastEvent) lines.push(p.lastEvent);
+  if (p.code && !isFinal(p.status)) lines.push(m.notify.code(p.code));
   if (p.status === 'pickup' && p.pickupPoint) lines.push(m.notify.pickupAt(p.pickupPoint));
   if (p.expectedDate && !isFinal(p.status) && p.status !== 'pickup') {
     const today = ctx.today();
@@ -104,8 +105,8 @@ export async function ingestFound(ctx: Ctx, f: Found, mail: { subject: string; d
   if (!existing) {
     const status = f.status ?? 'info_received';
     const p = insertParcel(ctx, { number: f.number, carrier: f.carrier, merchant: f.merchant, url: f.url, status, expectedDate: f.expectedDate, source: 'mail' });
-    ctx.db.prepare('UPDATE parcels SET last_event = ?, last_event_at = ?, delivered_date = ? WHERE id = ?')
-      .run(m.event.mail(subject), mail.date, status === 'delivered' ? dayIn(mail.date, ctx.timeZone) : null, p.id);
+    ctx.db.prepare('UPDATE parcels SET last_event = ?, last_event_at = ?, delivered_date = ?, code = ?, pickup_point = ? WHERE id = ?')
+      .run(m.event.mail(subject), mail.date, status === 'delivered' ? dayIn(mail.date, ctx.timeZone) : null, f.code, f.pickupPoint, p.id);
     addEvent(ctx, p.id, mail.date, status, m.event.mail(subject), 'mail');
     const created = oneParcel(ctx, p.id)!;
     // A carrier that answers says more right away: one notification, with what it said.
@@ -124,6 +125,10 @@ export async function ingestFound(ctx: Ctx, f: Found, mail: { subject: string; d
   if (!existing.merchant && f.merchant) set('merchant', f.merchant);
   if (existing.carrier === OTHER && f.carrier !== OTHER) set('carrier', f.carrier);
   if ((!existing.url || (existing.source === 'mail' && carrierOf(f.carrier)?.keepLink)) && f.url && f.url !== existing.url) set('url', f.url);
+  // The code is kept whoever follows the parcel: only the mail has it.
+  const newCode = !!f.code && f.code !== existing.code && !existing.archived && !isFinal(existing.status);
+  if (newCode) set('code', f.code);
+  if (f.pickupPoint && !existing.pickupPoint) set('pickup_point', f.pickupPoint);
   let moved: Status | null = null;
   if (!answered && !existing.archived && !isFinal(existing.status)) {
     const newer = mail.date >= (existing.lastEventAt ?? 0);
@@ -137,8 +142,10 @@ export async function ingestFound(ctx: Ctx, f: Found, mail: { subject: string; d
   }
   if (sets.length) {
     ctx.db.prepare(`UPDATE parcels SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).run(...values, ctx.now(), existing.id);
-    const kind = moved && kindOf(moved);
-    if (kind && !opts.silent) await notifyParcel(ctx, oneParcel(ctx, existing.id)!, kind);
+    const after = oneParcel(ctx, existing.id)!;
+    // A code is worth a notification of its own, even when the status did not move.
+    const kind = (moved && kindOf(moved)) ?? (newCode ? (after.status === 'pickup' ? 'pickup' as const : 'out_for_delivery' as const) : null);
+    if (kind && !opts.silent) await notifyParcel(ctx, after, kind);
   }
   return 'updated';
 }

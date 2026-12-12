@@ -25,6 +25,8 @@ function Row({ p, today }: { p: Parcel; today: string }) {
   const when = done ? (day ? t.deliveredOn(dayLabel(day, today, t.locale, t.when)) : t.status[p.status])
     : p.status === 'pickup' ? (p.pickupPoint ?? t.status.pickup)
       : p.expectedDate ? (late ? t.late : t.expected)(dayLabel(p.expectedDate, today, t.locale, t.when)) : t.noDate;
+  // The code comes first: it is what is needed on the doorstep or at the locker.
+  const detail = !done && p.code ? `Code ${p.code} · ${when}` : when;
   return (
     <li>
       <button type="button" className="parcel" data-status={p.status} onClick={() => openParcel(p.id)}>
@@ -38,7 +40,7 @@ function Row({ p, today }: { p: Parcel; today: string }) {
         </span>
         <span className="parcel-end">
           <span className="state" data-status={p.status}>{t.status[p.status]}</span>
-          <small>{when}</small>
+          <small>{detail}</small>
         </span>
       </button>
     </li>

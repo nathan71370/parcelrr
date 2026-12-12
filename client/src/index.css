@@ -108,3 +108,6 @@
 @media (prefers-reduced-motion: reduce) {
   .round[data-busy] svg { animation: none; }
 }
+
+/* The code to give the courier or to type at the locker: read at arm's length on a doorstep. */
+.note.code span { font-family: var(--display); font-size: 22px; font-weight: 800; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; vertical-align: -2px; }

@@ -86,7 +86,7 @@ export function mergeAnswer(raw: unknown, mail: Mail, rules: Found[]): Found[] {
     const hit = link ? fromLink(link) : null;
     const guessed = guessCarrier(number, `${mail.from.name} ${mail.from.address} ${mail.subject}\n${bodyOf(mail)}`);
     const carrier = hit?.carrier ?? (guessed !== OTHER ? guessed : isCarrier(o.carrier) ? o.carrier : OTHER);
-    out.set(number, { number, carrier, url: hit?.url ?? (carrierOf(carrier)?.keepLink ? link : null) ?? pageOf(carrier, number) ?? link, merchant, status, expectedDate: status === 'delivered' ? null : expected });
+    out.set(number, { number, carrier, url: hit?.url ?? (carrierOf(carrier)?.keepLink ? link : null) ?? pageOf(carrier, number) ?? link, merchant, status, code: null, pickupPoint: null, expectedDate: status === 'delivered' ? null : expected });
   }
   return [...out.values()];
 }

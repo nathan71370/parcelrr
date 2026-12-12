@@ -156,3 +156,26 @@ test('another site cannot write here', async () => {
   assert.equal((await r.get('/api/nothing')).status, 404);
   assert.equal((await r.get('/api/health')).body.ok, true);
 });
+
+test('a delivery code found in a later mail is kept and announced, even when a carrier follows the parcel', async () => {
+  const c = scripted();
+  const r = rig({ trackers: { laposte: c.tracker } });
+  c.next({ status: 'out_for_delivery', events: [{ at: T0 - HOUR, text: 'En cours de livraison', status: 'out_for_delivery' }], carrier: 'colissimo' });
+  await handleMail(r.ctx, shipped);
+  assert.deepEqual(r.sent.map((n) => n.kind), ['out_for_delivery']);
+  const withCode = mail({ subject: "Votre livraison est prévue aujourd'hui !", text: 'Votre colis n°6A12345678901 sera livré ce jour.\nPrésentez le code confidentiel suivant à votre livreur.\nCODE : 323128', date: T0 + HOUR });
+  await handleMail(r.ctx, withCode);
+  let p = (await r.get('/api/state')).body.parcels[0];
+  assert.equal(p.code, '323128');
+  assert.deepEqual(r.sent.map((n) => n.kind), ['out_for_delivery', 'out_for_delivery']);
+  assert.match(r.sent[1].message, /323128/);
+  // The same mail read again says nothing new.
+  await handleMail(r.ctx, { ...withCode, date: T0 + 2 * HOUR });
+  assert.equal(r.sent.length, 2);
+  // Once delivered, the code is no longer told.
+  c.next({ status: 'delivered', events: [{ at: T0 + 3 * HOUR, text: 'Livré', status: 'delivered' }], carrier: 'colissimo' });
+  await r.post('/api/refresh');
+  p = (await r.get('/api/state')).body.parcels[0];
+  assert.equal(p.status, 'delivered');
+  assert.doesNotMatch(r.sent.at(-1)!.message, /323128/);
+});

@@ -24,6 +24,10 @@ export type Found = {
   status: Status | null;
   /** YYYY-MM-DD */
   expectedDate: string | null;
+  /** the code to give the courier or to type at the locker */
+  code: string | null;
+  /** where to collect it, when the mail says so */
+  pickupPoint: string | null;
 };
 
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', eacute: 'é', egrave: 'è', agrave: 'à', ecirc: 'ê', ccedil: 'ç', ocirc: 'ô', ucirc: 'û', icirc: 'î', rsquo: '’', deg: '°' };
@@ -79,7 +83,7 @@ const SHIPPING = /colis|livraison|livr[ée]|exp[ée]di|suivi|point relais|comman
 export const looksLikeShipping = (mail: Pick<Mail, 'subject' | 'text' | 'html'>): boolean => SHIPPING.test(mail.subject) || SHIPPING.test(bodyOf(mail).slice(0, 4000));
 
 // "Numéro de suivi : 6A12345678901", "Tracking number 1Z…", "colis n° 12345678"…
-const LABELLED = /(?:num[ée]ro\s+(?:de\s+|du\s+)?(?:suivi|colis|d[’']exp[ée]dition|tracking|bordereau)|n[°ºo]\.?\s*(?:de\s+|du\s+)?(?:suivi|colis|tracking|bordereau)|(?:suivi|colis|exp[ée]dition|bordereau)\s+n[°ºo]\.?|waybill\s+(?:number|no\.?)|tracking\s+(?:number|no\.?|id|code|#)|tracking\s*:|parcel\s+(?:number|no\.?|id)|shipment\s+(?:number|id)|consignment\s+(?:number|no\.?))\s*(?:est|is|:|#|-|–)?\s*:?\s*\n?\s*([A-Z0-9][A-Z0-9 .\-]{6,38}[A-Z0-9])/gi;
+const LABELLED = /(?:num[ée]ro\s+(?:de\s+|du\s+)?(?:suivi|colis|d[’']exp[ée]dition|tracking|bordereau)|n[°ºo]\.?\s*(?:de\s+|du\s+)?(?:suivi|colis|tracking|bordereau)|(?:suivi|colis|exp[ée]dition|bordereau)(?:\s+[\w.\-]{2,30}){0,2}\s+n[°ºo]\.?|waybill\s+(?:number|no\.?)|tracking\s+(?:number|no\.?|id|code|#)|tracking\s*:|parcel\s+(?:number|no\.?|id)|shipment\s+(?:number|id)|consignment\s+(?:number|no\.?))\s*(?:est|is|:|#|-|–)?\s*:?\s*\n?\s*([A-Z0-9][A-Z0-9 .\-]{6,38}[A-Z0-9])/gi;
 // Shapes that can be trusted without a label, in a mail that talks about shipping.
 const BARE = [/\b1Z[0-9A-Z]{16}\b/g, /\b[5-9][A-Z][0-9]{11}\b/g, /\b[A-Z]{2}[0-9]{9}[A-Z]{2}\b/g];
 
@@ -131,7 +135,7 @@ export function expectedDateIn(text: string, sent: string): string | null {
 
 const STATUS_WORDS: [Status, RegExp][] = [
   ['delivered', /(?:a|ont) (?:bien )?[ée]t[ée] (?:livr|distribu|d[ée]pos[ée]e?s? dans|remis(?:e|es)? (?:en main|au destinataire|(?:à|a) (?:son|votre) destinataire|contre signature))|(?:colis|commande) (?:est |a [ée]t[ée] )?livr[ée]|^\s*livr[ée] ?!|\bdelivered ?!|est arriv[ée]|(?:has|have|was|were) (?:been )?delivered|\bdelivered:|\blivr[ée]e? ?:/i],
-  ['pickup', /disponible (?:en|dans|au|à|chez)|vous attend|pr[êe]te? (?:à|a) [êe]tre retir|(?:à|a) retirer|ready (?:for|to) (?:pick ?up|collect)|available for (?:pick ?up|collection)|awaiting collection|waiting for you/i],
+  ['pickup', /disponible (?:en|dans|au|à|chez)|(?:colis|commande)[^\n.!?]{0,40} est disponible|vous attend|pr[êe]te? (?:à|a) [êe]tre retir|(?:à|a) retirer|ready (?:for|to) (?:pick ?up|collect)|available for (?:pick ?up|collection)|awaiting collection|waiting for you/i],
   ['problem', /n[’']a pas pu [êe]tre (?:livr|remis|distribu)|[ée]chec de (?:la )?livraison|tentative de livraison|retourn[ée] (?:à|a) l[’']exp[ée]diteur|could not be delivered|delivery (?:attempt )?failed|unable to deliver|returned to (?:the )?sender/i],
   ['out_for_delivery', /en cours de livraison|en livraison|livr[ée]e?s? (?:aujourd[’']hui|ce jour)|arrive(?:ra)? aujourd[’']hui|pr[ée]vue? (?:pour )?aujourd[’']hui|(?:delivery|delivered) (?:is )?today|out for delivery|arriving today|delivered today|with (?:the|your) (?:courier|driver)/i],
   ['in_transit', /exp[ée]di[ée]|a [ée]t[ée] envoy|en route|en chemin|en cours d[’']acheminement|pris en charge|remis au transporteur|a quitt[ée]|\bshipped\b|on its way|on the way|dispatched|in transit|has left/i],
@@ -142,6 +146,18 @@ export function statusIn(subject: string, body: string): Status | null {
     for (const [status, re] of STATUS_WORDS) if (re.test(text)) return status;
   }
   return null;
+}
+
+// "Code de retrait 441362", "votre code de livraison : 4821", "PIN code 1234"… The value has at least three digits.
+const CODE_VALUE = '((?=[A-Z0-9]*\\d[A-Z0-9]*\\d[A-Z0-9]*\\d)[A-Z0-9]{4,10})\\b';
+const CODE_LABELLED = new RegExp(`(?:code\\s+(?:de\\s+|du\\s+)?(?:retrait|livraison|s[ée]curit[ée]|confidentiel|secret|r[ée]ception|remise|collecte|v[ée]rification|pin)|(?:pick-?up|collection|delivery|security|verification|locker|pin)\\s+code|one[- ]time\\s+(?:code|password|passcode)|\\botp|\\bpin)\\s*(?:est|is|:|-|–)?\\s*:?\\s*\\n?\\s*${CODE_VALUE}`, 'i');
+// A bare "CODE : 323128", trusted only in a mail that speaks of handing a code to someone or of a locker.
+const CODE_BARE = new RegExp(`(?:^|\\s)code\\s*:\\s*\\n?\\s*${CODE_VALUE}`, 'i');
+const CODE_CONTEXT = /code[^\n.]{0,80}(?:livreur|facteur|retrait|consigne|courier|driver|locker|pick-?up)|(?:livreur|facteur|consigne|courier|driver|locker)[^\n.]{0,80}code/i;
+/** The code a mail gives to receive the parcel (to tell the courier, to open a locker), if it gives one. */
+export function codeIn(body: string): string | null {
+  const m = body.match(CODE_LABELLED) ?? (CODE_CONTEXT.test(body) ? body.match(CODE_BARE) : null);
+  return m ? m[1].toUpperCase() : null;
 }
 
 /** The shop behind a mail: the sender's display name, unless the sender is a carrier. */
@@ -161,6 +177,43 @@ export function merchantOf(from: Mail['from']): string | null {
   return site.length >= 2 && !/^(gmail|outlook|hotmail|yahoo|orange|free|icloud|proton|protonmail|laposte|sfr|wanadoo)$/.test(site) ? site[0].toUpperCase() + site.slice(1) : null;
 }
 
+// Carriers and shops describe the parcel for mail apps in a schema.org block (ParcelDelivery): the surest source.
+type Described = { number: string; url: string | null; carrier: string; merchant: string | null; status: Status | null; expectedDate: string | null; pickupPoint: string | null };
+const ORDER_STATUS: Record<string, Status> = { orderintransit: 'in_transit', orderpickupavailable: 'pickup', orderdelivered: 'delivered', orderproblem: 'problem', orderreturned: 'returned', orderprocessing: 'info_received' };
+const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+export function describedIn(html: string, timeZone = 'UTC'): Described[] {
+  const out: Described[] = [];
+  const visit = (node: unknown, depth = 0): void => {
+    if (!node || typeof node !== 'object' || depth > 4) return;
+    if (Array.isArray(node)) return node.slice(0, 20).forEach((n) => visit(n, depth + 1));
+    const o = node as Record<string, unknown>;
+    if (o['@graph']) visit(o['@graph'], depth + 1);
+    if (str(o['@type']) !== 'ParcelDelivery') return;
+    const number = normalizeNumber(str(o.trackingNumber));
+    if (!number) return;
+    const order = obj(o.partOfOrder);
+    const status = ORDER_STATUS[(str(order.orderStatus) || str(o.orderStatus)).split('/').pop()!.toLowerCase()] ?? null;
+    const place = obj(o.deliveryAddress);
+    const pickupPoint = status === 'pickup' ? [str(place.name), str(place.streetAddress), [str(place.postalCode), str(place.addressLocality)].filter(Boolean).join(' ')].filter(Boolean).join(', ') : '';
+    const arrival = Date.parse(str(o.expectedArrivalUntil) || str(o.expectedArrivalFrom));
+    const url = str(o.trackingUrl);
+    out.push({
+      number, url: /^https:\/\/\S+$/i.test(url) ? url : null, carrier: str(obj(o.carrier).name),
+      merchant: str(obj(order.merchant).name) || str(obj(o.originAddress).name) || null,
+      status, expectedDate: status === 'in_transit' && Number.isFinite(arrival) ? dayIn(arrival, timeZone) : null, pickupPoint: pickupPoint.slice(0, 200) || null,
+    });
+  };
+  for (const m of html.matchAll(/<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)) {
+    try { visit(JSON.parse(m[1])); } catch { /* not valid JSON: the rest of the mail is still read */ }
+  }
+  return out;
+}
+
+/** "MOTOBLOUZ" → "Motoblouz": a name shouted in capitals is written as a name. */
+const merchantNamed = (name: string | null | undefined): string | null =>
+  !name ? null : (/[a-z]/.test(name) ? name : name.toLowerCase().replace(/(^|[\s-])\p{L}/gu, (c) => c.toUpperCase())).slice(0, 60);
+
 export const MAX_PER_MAIL = 5;
 
 /**
@@ -170,11 +223,19 @@ export const MAX_PER_MAIL = 5;
 export function extractParcels(mail: Mail, timeZone = 'UTC', moreLinks: string[] = []): Found[] {
   const body = bodyOf(mail);
   const found = new Map<string, { carrier: string; url: string | null }>();
+  const context = `${mail.from.name} ${mail.from.address} ${mail.subject}\n${body}`;
+  const described = new Map<string, Described>();
+  for (const d of describedIn(mail.html, timeZone)) {
+    if (described.has(d.number)) continue;
+    described.set(d.number, d);
+    const hit = d.url ? fromLink(d.url) : null;
+    const carrier = hit?.number === d.number ? hit.carrier : guessCarrier(d.number, `${d.carrier} ${context}`);
+    found.set(d.number, { carrier, url: d.url ?? pageOf(carrier, d.number) });
+  }
   for (const link of [...linksOf(mail), ...moreLinks]) {
     const hit = fromLink(link);
     if (hit && !found.has(hit.number)) found.set(hit.number, { carrier: hit.carrier, url: hit.url });
   }
-  const context = `${mail.from.name} ${mail.from.address} ${mail.subject}\n${body}`;
   const add = (raw: string) => {
     const number = normalizeNumber(raw);
     if (!number || found.has(number)) return;
@@ -193,5 +254,11 @@ export function extractParcels(mail: Mail, timeZone = 'UTC', moreLinks: string[]
   const status = statusIn(mail.subject, body);
   const expectedDate = status === 'delivered' ? null : expectedDateIn(`${mail.subject}\n${body}`, dayIn(mail.date, timeZone));
   const merchant = merchantOf(mail.from);
-  return [...found].slice(0, MAX_PER_MAIL).map(([number, f]) => ({ number, carrier: f.carrier, url: f.url, merchant: f.carrier === 'amazon' ? 'Amazon' : merchant, status, expectedDate }));
+  // A code belongs to one parcel: with several in the mail there is no telling which.
+  const code = found.size === 1 && status !== 'delivered' ? codeIn(htmlToText(mail.html) || body) : null;
+  return [...found].slice(0, MAX_PER_MAIL).map(([number, f]) => ({ number, carrier: f.carrier, url: f.url, merchant: f.carrier === 'amazon' ? 'Amazon' : (merchantNamed(described.get(number)?.merchant) ?? merchant),
+    status: described.get(number)?.status ?? status,
+    expectedDate: expectedDate ?? described.get(number)?.expectedDate ?? null,
+    code, pickupPoint: described.get(number)?.pickupPoint ?? null,
+  }));
 }

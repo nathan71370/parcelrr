@@ -35,6 +35,8 @@ export type Parcel = {
   lastEventAt: number | null;
   /** where to collect it, when the carrier says so */
   pickupPoint: string | null;
+  /** the code to give the courier or to type at the locker, when a mail gave one */
+  code: string | null;
   source: 'mail' | 'manual' | 'assistant';
   archived: boolean;
   /** whether a carrier API is asked for this parcel (otherwise mails are its only news) */

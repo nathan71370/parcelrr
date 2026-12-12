@@ -43,6 +43,9 @@ export function openDb(path: string): DatabaseSync {
     -- Shared settings (notification choices) and the mail reader's bookmark.
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `);
+  // Columns added after the first release.
+  const columns = (db.prepare('PRAGMA table_info(parcels)').all() as { name: string }[]).map((c) => c.name);
+  if (!columns.includes('code')) db.exec('ALTER TABLE parcels ADD COLUMN code TEXT');
   return db;
 }
 

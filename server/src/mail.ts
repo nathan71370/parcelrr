@@ -4,7 +4,7 @@ import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import type { Ctx } from './ctx.ts';
 import { getSetting, setSetting } from './db.ts';
-import { extractParcels, looksLikeShipping, trackingAnchors, type Found, type Mail } from './extract.ts';
+import { bodyOf, codeIn, extractParcels, looksLikeShipping, trackingAnchors, type Found, type Mail } from './extract.ts';
 import type { Follower } from './follow.ts';
 import { ingestFound } from './parcels.ts';
 
@@ -43,6 +43,8 @@ export async function handleMail(ctx: Ctx, mail: Mail, opts: { silent?: boolean;
     }
   }
   const out = { created: 0, updated: 0 };
+  // A parcel the rules did not find themselves (LLM) still gets the code its mail gives.
+  if (found.length === 1 && !found[0].code && found[0].status !== 'delivered') found[0] = { ...found[0], code: codeIn(bodyOf(mail)) };
   for (const f of found) out[await ingestFound(ctx, f, { subject: mail.subject, date: mail.date }, opts)]++;
   return out;
 }

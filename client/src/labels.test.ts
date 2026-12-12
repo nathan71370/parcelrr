@@ -5,7 +5,7 @@ import type { Parcel } from './types.ts';
 const TODAY = '2026-12-10';
 let id = 0;
 const parcel = (p: Partial<Parcel>): Parcel => ({
-  id: ++id, number: `N${id}`, carrier: 'other', title: null, merchant: null, url: null, status: 'in_transit', expectedDate: null, deliveredDate: null,
+  id: ++id, number: `N${id}`, carrier: 'other', title: null, merchant: null, url: null, status: 'in_transit', expectedDate: null, deliveredDate: null, code: null,
   lastEvent: null, lastEventAt: null, pickupPoint: null, source: 'mail', archived: false, live: false, checkError: null, checkedAt: null, createdAt: id, updatedAt: id, ...p,
 });
 

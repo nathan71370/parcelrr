@@ -17,7 +17,7 @@ const now = Date.now();
 const H = 3_600_000;
 const D = 24 * H;
 const day = (offset: number) => dayIn(now + offset * D, process.env.PARCELRR_TZ ?? DEFAULT_TIME_ZONE);
-type Demo = { number: string; carrier: string; merchant: string; title?: string; url: string; status: Status; expected?: number; delivered?: number; pickup?: string; source?: string; events: [hoursAgo: number, status: Status | null, text: string, source: string][] };
+type Demo = { number: string; carrier: string; merchant: string; title?: string; url: string; status: Status; expected?: number; delivered?: number; pickup?: string; code?: string; source?: string; events: [hoursAgo: number, status: Status | null, text: string, source: string][] };
 const t = (en: string, f: string) => (fr ? f : en);
 
 const demo: Demo[] = [
@@ -30,7 +30,7 @@ const demo: Demo[] = [
   { number: '402-7731945-2231167', carrier: 'amazon', merchant: 'Amazon', title: t('Desk lamp', 'Lampe de bureau'), url: 'https://www.amazon.fr/gp/your-account/ship-track?orderId=402-7731945-2231167', status: 'in_transit', expected: 0, events: [
     [20, 'in_transit', t('Mail: Your package has shipped', 'Mail : Votre colis a été expédié'), 'mail'],
   ] },
-  { number: '31854672', carrier: 'mondialrelay', merchant: 'Vinted', title: t('Wool jumper', 'Pull en laine'), url: 'https://www.mondialrelay.fr/suivi-de-colis/?numeroExpedition=31854672', status: 'pickup', pickup: t('Station newsagent', 'Tabac de la Gare'), events: [
+  { number: '31854672', carrier: 'mondialrelay', merchant: 'Vinted', title: t('Wool jumper', 'Pull en laine'), url: 'https://www.mondialrelay.fr/suivi-de-colis/?numeroExpedition=31854672', status: 'pickup', code: '441362', pickup: t('Station newsagent', 'Tabac de la Gare'), events: [
     [5, 'pickup', t('Mail: Your parcel is ready to collect', 'Mail : Votre colis est disponible en point relais'), 'mail'],
     [50, 'in_transit', t('Mail: Your parcel is on its way', 'Mail : Votre colis est en route'), 'mail'],
   ] },
@@ -58,8 +58,8 @@ const demo: Demo[] = [
 for (const p of demo) {
   const last = p.events[0];
   const created = now - Math.max(...p.events.map((e) => e[0])) * H;
-  const r = db.prepare('INSERT INTO parcels (number, carrier, title, merchant, url, status, expected_date, delivered_date, last_event, last_event_at, pickup_point, source, checked_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(p.number, p.carrier, p.title ?? null, p.merchant, p.url, p.status, p.expected !== undefined ? day(p.expected) : null, p.delivered !== undefined ? day(p.delivered) : null, last[2], now - last[0] * H, p.pickup ?? null, 'mail', last[3] === 'carrier' ? now : null, created, now - last[0] * H);
+  const r = db.prepare('INSERT INTO parcels (number, carrier, title, merchant, url, status, expected_date, delivered_date, last_event, last_event_at, pickup_point, code, source, checked_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(p.number, p.carrier, p.title ?? null, p.merchant, p.url, p.status, p.expected !== undefined ? day(p.expected) : null, p.delivered !== undefined ? day(p.delivered) : null, last[2], now - last[0] * H, p.pickup ?? null, p.code ?? null, 'mail', last[3] === 'carrier' ? now : null, created, now - last[0] * H);
   for (const [ago, status, text, source] of p.events) db.prepare('INSERT INTO events (parcel_id, at, status, text, source) VALUES (?, ?, ?, ?, ?)').run(Number(r.lastInsertRowid), now - ago * H, status, text, source);
 }
 console.log(`${demo.length} demo parcels added.`);

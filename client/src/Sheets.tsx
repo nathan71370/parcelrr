@@ -80,6 +80,7 @@ export function ParcelSheet({ p }: { p: Parcel }) {
           <span>{carrierName}</span>
           {p.number && <button type="button" className="number" onClick={() => void copy()} title={t.parcel.copy}>{p.number}<small>{copied ? t.parcel.copied : ''}</small></button>}
         </p>
+        {!done && p.code && <p className="note code"><b>{t.parcel.code}</b> · <span>{p.code}</span></p>}
         {p.status === 'pickup' && p.pickupPoint && <p className="note"><b>{t.parcel.pickupAt}</b> · {p.pickupPoint}</p>}
         {p.url && <a className="btn" href={p.url} target="_blank" rel="noreferrer noopener">{t.parcel.track}</a>}
         {!p.live && !done && <p className="muted small">{t.parcel.mailOnly}</p>}

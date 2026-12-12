@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { expectedDateIn, extractParcels, htmlToText, linksOf, merchantOf, statusIn, trackingAnchors, type Mail } from './extract.ts';
+import { codeIn, expectedDateIn, extractParcels, htmlToText, linksOf, merchantOf, statusIn, trackingAnchors, type Mail } from './extract.ts';
 
 const SENT = Date.parse('2026-12-10T09:00:00Z');
 const mail = (m: Partial<Mail>): Mail => ({ from: { name: 'La Boutique', address: 'commandes@laboutique.example' }, subject: '', text: '', html: '', date: SENT, ...m });
@@ -117,4 +117,30 @@ test('the "track my order" links of a mail, and what they lead to', () => {
   assert.deepEqual(extractParcels(m), []);
   const [p] = extractParcels(m, 'UTC', ['https://www.laposte.fr/outils/suivre-vos-envois?code=6A12345678901']);
   assert.deepEqual([p.carrier, p.number, p.status, p.merchant], ['colissimo', '6A12345678901', 'in_transit', 'La Boutique']);
+});
+
+test('the code to give the courier or to type at the locker', () => {
+  assert.equal(codeIn('CODE DE RETRAIT\n441362\nLOCKER'), '441362');
+  assert.equal(codeIn('Votre code de livraison est : 4821.'), '4821');
+  assert.equal(codeIn('Your pickup code: AB12C3'), 'AB12C3');
+  assert.equal(codeIn('Présentez le QR code ou le code confidentiel suivant à votre livreur.\nCODE :\n323128'), '323128');
+  // Not codes: a word after the label, a postcode, a promo code.
+  assert.equal(codeIn('Partagez votre code de retrait à un proche.'), null);
+  assert.equal(codeIn('Code postal : 75001'), null);
+  assert.equal(codeIn('Code : 123456 pour 10 % de remise sur votre prochaine commande'), null);
+});
+
+test('a locker mail gives the parcel, where it waits and its code', () => {
+  const ld = { '@context': 'http://schema.org', '@type': 'ParcelDelivery', trackingNumber: '12345678', trackingUrl: 'https://www.mondialrelay.com/public/permanent/notification.aspx?ens=XX&exp=12345678',
+    carrier: { '@type': 'Organization', name: 'Mondial Relay' }, deliveryAddress: { name: 'LOCKER 24/7 SUPERMARCHÉ', streetAddress: '1 rue de la Gare', postalCode: '75001', addressLocality: 'Paris' },
+    partOfOrder: { '@type': 'Order', merchant: { name: 'LA BOUTIQUE' }, orderStatus: 'https://schema.org/OrderPickupAvailable' } };
+  const html = `<div>Votre colis LA BOUTIQUE n°<a href="https://notification.example/c?q=abc">12345678</a> est</div><div>disponible !</div><table><tr><td><div>CODE DE RETRAIT</div></td><td><div>441362</div></td></tr></table><div>Partagez votre code de retrait à un proche.</div><script type="application/ld+json">${JSON.stringify(ld)}</script>`;
+  const [p, ...rest] = extractParcels(mail({ from: { name: 'Mondial Relay', address: 'noreply@mondialrelay.example' }, subject: 'Votre colis 12345678 est disponible', html }));
+  assert.equal(rest.length, 0);
+  assert.deepEqual([p.carrier, p.number, p.status, p.code, p.merchant], ['mondialrelay', '12345678', 'pickup', '441362', 'La Boutique']);
+  assert.equal(p.pickupPoint, 'LOCKER 24/7 SUPERMARCHÉ, 1 rue de la Gare, 75001 Paris');
+  assert.equal(p.url, ld.trackingUrl);
+  // The same mail without the description block is still read.
+  const [q] = extractParcels(mail({ from: { name: 'Mondial Relay', address: 'noreply@mondialrelay.example' }, subject: 'Votre colis 12345678 est disponible', html: html.replace(/<script[\s\S]*<\/script>/, '') }));
+  assert.deepEqual([q.carrier, q.number, q.status, q.code], ['mondialrelay', '12345678', 'pickup', '441362']);
 });
