@@ -41,6 +41,9 @@ A small self-hosted app that reads your mailbox, finds the parcels on their way,
 
 ## Install
 
+All you need is Docker. The image is prebuilt for `linux/amd64` and `linux/arm64`, and published as
+`ghcr.io/nathan71370/parcelrr`: nothing to clone or build.
+
 ```sh
 curl -O https://raw.githubusercontent.com/nathan71370/parcelrr/main/compose.yaml
 curl -o .env https://raw.githubusercontent.com/nathan71370/parcelrr/main/.env.example
@@ -54,8 +57,14 @@ Then open <http://localhost:3000>.
 > Parcelrr has **no login**: anyone who can reach it reads and changes everything. Keep it on your local network or
 > behind a VPN, or put an authentication proxy in front of it. Never expose it to the Internet as is.
 
-Behind Traefik, use [`compose.traefik.yaml`](compose.traefik.yaml) and set `PARCELRR_HOST`. To build the image yourself,
-add [`compose.build.yaml`](compose.build.yaml).
+Without Compose, the same image runs on its own, with the same `.env`:
+
+```sh
+docker run -d --name parcelrr -p 3000:3000 -v parcelrr-data:/data --env-file .env ghcr.io/nathan71370/parcelrr:latest
+```
+
+Behind Traefik, use [`compose.traefik.yaml`](compose.traefik.yaml) and set `PARCELRR_HOST`. To build the image from
+source instead of pulling it, add [`compose.build.yaml`](compose.build.yaml).
 
 ### Your mailbox
 
