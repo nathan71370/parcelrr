@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { expectedDateIn, extractParcels, htmlToText, linksOf, merchantOf, statusIn, type Mail } from './extract.ts';
+import { expectedDateIn, extractParcels, htmlToText, linksOf, merchantOf, statusIn, trackingAnchors, type Mail } from './extract.ts';
 
 const SENT = Date.parse('2026-12-10T09:00:00Z');
 const mail = (m: Partial<Mail>): Mail => ({ from: { name: 'La Boutique', address: 'commandes@laboutique.example' }, subject: '', text: '', html: '', date: SENT, ...m });
@@ -48,7 +48,7 @@ test('an Amazon mail is followed by its order number', () => {
   const link = 'https://www.amazon.fr/gp/your-account/ship-track?ie=UTF8&orderId=402-1234567-7654321&shipmentId=X';
   const [p] = extractParcels(mail({ from: { name: 'Amazon.fr', address: 'confirmation-commande@amazon.fr' }, subject: 'Arrivée prévue aujourd’hui', html: `<a href="${link}">Suivre</a>` }));
   assert.deepEqual([p.carrier, p.number, p.merchant, p.url], ['amazon', '402-1234567-7654321', 'Amazon', link]);
-  assert.equal(p.status, null);
+  assert.deepEqual([p.status, p.expectedDate], ['out_for_delivery', '2026-12-10']);
 });
 
 test('a newsletter gives nothing', () => {
@@ -84,4 +84,37 @@ test('the merchant is the sender, unless the sender is a carrier', () => {
 test('HTML is read as a person reads it', () => {
   assert.equal(htmlToText('<style>p{}</style><p>Num&eacute;ro&nbsp;: <b>12</b></p><p>Suite</p>'), 'Numéro : 12\nSuite');
   assert.deepEqual(linksOf({ text: 'voir https://a.example/x.', html: '<a href="https://b.example/?a=1&amp;b=2">b</a>' }).sort(), ['https://a.example/x', 'https://b.example/?a=1&b=2']);
+});
+
+// The shapes below come from real mails (GLS, DHL Express, a shop's Narvar page), with made-up numbers.
+test('a short GLS number under its label, on the next line', () => {
+  const [p] = extractParcels(mail({ from: { name: 'GLS France', address: 'no_reply@gls-france.example' }, subject: 'Votre colis arrive bientôt', html: '<p>Votre colis La Boutique est en cours d\'acheminement et sera livré le 14/12 .</p><table><tr><td>Numéro de colis</td></tr><tr><td>00ABCD1E</td></tr><tr><td>Expéditeur</td></tr></table>' }));
+  assert.deepEqual([p.carrier, p.number, p.status, p.expectedDate], ['gls', '00ABCD1E', 'in_transit', '2026-12-14']);
+});
+
+test('a DHL waybill number, followed by words', () => {
+  const m = mail({ from: { name: 'DHL EXPRESS', address: 'noreply@dhl.example' }, subject: 'DHL On Demand Delivery' });
+  const [today, ...rest] = extractParcels({ ...m, html: "<div>VOTRE LIVRAISON EST PREVUE POUR AUJOURD'HUI</div><div>La livraison de votre envoi DHL Express avec le bordereau N° 1234567890 de LA BOUTIQUE est prévue pour AUJOURD'HUI .</div><div>Your DHL Express shipment with waybill number 1234567890 from LA BOUTIQUE is scheduled for delivery TODAY .</div>" });
+  assert.equal(rest.length, 0);
+  assert.deepEqual([today.carrier, today.number, today.status, today.expectedDate], ['dhl', '1234567890', 'out_for_delivery', '2026-12-10']);
+  const [done] = extractParcels({ ...m, html: '<div>LIVRÉ !</div><div>Votre envoi DHL Express avec le bordereau N° 1234567890 de LA BOUTIQUE a été livré le 10 déc. 2026 à 13:33.</div>' });
+  assert.equal(done.status, 'delivered');
+});
+
+test("a shop's tracking page names the carrier in its path", () => {
+  const [p] = extractParcels(mail({ subject: 'Votre commande a été expédiée', text: 'Suivez l\'expédition : https://shop.narvar.example/shop/tracking/dhl?tracking_numbers=1234567890&order_number=555&locale=fr_FR' }));
+  assert.deepEqual([p.carrier, p.number], ['dhl', '1234567890']);
+  assert.equal(p.url, 'https://www.dhl.com/fr-fr/home/tracking.html?tracking-id=1234567890');
+});
+
+test('a parcel delivered today is out for delivery', () => {
+  assert.equal(statusIn('Votre colis arrive !', 'N° du colis 9L12345678901\nVotre colis sera livré ce jour.'), 'out_for_delivery');
+});
+
+test('the "track my order" links of a mail, and what they lead to', () => {
+  const m = mail({ subject: 'Votre commande a été expédiée !', html: '<a href="https://click.shop.example/a1">Suivre ma commande</a> <a href="https://click.shop.example/a2">Nos magasins</a> <a href="http://click.shop.example/a3">Suivi</a> <a href="https://click.shop.example/a4"><img alt="Track your order" src="x.png"></a>' });
+  assert.deepEqual(trackingAnchors(m), ['https://click.shop.example/a1', 'https://click.shop.example/a4']);
+  assert.deepEqual(extractParcels(m), []);
+  const [p] = extractParcels(m, 'UTC', ['https://www.laposte.fr/outils/suivre-vos-envois?code=6A12345678901']);
+  assert.deepEqual([p.carrier, p.number, p.status, p.merchant], ['colissimo', '6A12345678901', 'in_transit', 'La Boutique']);
 });

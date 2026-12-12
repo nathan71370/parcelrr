@@ -158,7 +158,7 @@ export function normalizeNumber(raw: string): string | null {
   // Amazon order numbers keep their dashes.
   if (/^[0-9]{3}-[0-9]{7}-[0-9]{7}$/.test(v)) return v;
   const n = v.replace(/[\s.\-_]/g, '');
-  return /^[A-Z0-9]{8,39}$/.test(n) && (n.match(/[0-9]/g) ?? []).length >= 6 ? n : null;
+  return /^[A-Z0-9]{8,39}$/.test(n) && (n.match(/[0-9]/g) ?? []).length >= 3 ? n : null;
 }
 
 /** The carrier and number a link points to, if it is a tracking link of a known carrier. */
@@ -183,6 +183,14 @@ export function fromLink(link: string): { carrier: string; number: string; url: 
         return { carrier: c.key, number, url: c.keepLink && direct ? link : (c.page(number) ?? link) };
       }
     }
+  }
+  // A shop's own tracking page (Narvar and the like) names the carrier in the path and the number in the query.
+  for (const form of forms) {
+    const m = form.match(/[?&]tracking_?numbers?=([A-Z0-9]{8,39})\b/i);
+    const number = m && normalizeNumber(m[1]);
+    if (!number) continue;
+    const carrier = guessCarrier(number, form.replace(/[/?&=._-]+/g, ' '));
+    return { carrier, number, url: pageOf(carrier, number) ?? (/^https:\/\/\S+$/i.test(link) ? link : null) ?? link };
   }
   return null;
 }

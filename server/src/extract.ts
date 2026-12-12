@@ -57,6 +57,17 @@ export function linksOf(mail: Pick<Mail, 'text' | 'html'>): string[] {
   return [...out].filter((l) => /^https?:\/\//i.test(l));
 }
 
+/** The links a person would click to follow the parcel ("Suivre mon colis", "Track your order"), https only. */
+export function trackingAnchors(mail: Pick<Mail, 'html'>): string[] {
+  const out = new Set<string>();
+  for (const m of mail.html.matchAll(/<a\b[^>]*?href\s*=\s*(?:"([^"]+)"|'([^']+)')[^>]*>([\s\S]*?)<\/a>/gi)) {
+    const label = htmlToText(m[3].replace(/<img\b[^>]*?alt\s*=\s*["']([^"']*)["'][^>]*>/gi, ' $1 '));
+    const href = decodeEntities(m[1] ?? m[2]).trim();
+    if (/^https:\/\//i.test(href) && label.length <= 80 && /suiv|track|o[uù] est (?:mon|ma|votre)|where is (?:my|your)/i.test(label)) out.add(href);
+  }
+  return [...out];
+}
+
 /** The body as text: the text part, or the HTML read as text when the text part is missing or a stub. */
 export function bodyOf(mail: Pick<Mail, 'text' | 'html'>): string {
   const fromHtml = mail.html ? htmlToText(mail.html) : '';
@@ -68,7 +79,7 @@ const SHIPPING = /colis|livraison|livr[ée]|exp[ée]di|suivi|point relais|comman
 export const looksLikeShipping = (mail: Pick<Mail, 'subject' | 'text' | 'html'>): boolean => SHIPPING.test(mail.subject) || SHIPPING.test(bodyOf(mail).slice(0, 4000));
 
 // "Numéro de suivi : 6A12345678901", "Tracking number 1Z…", "colis n° 12345678"…
-const LABELLED = /(?:num[ée]ro\s+(?:de\s+)?(?:suivi|colis|d[’']exp[ée]dition|tracking)|n[°ºo]\.?\s*(?:de\s+)?(?:suivi|colis|tracking)|(?:suivi|colis|exp[ée]dition)\s+n[°ºo]\.?|tracking\s+(?:number|no\.?|id|code|#)|tracking\s*:|parcel\s+(?:number|no\.?|id)|shipment\s+(?:number|id)|consignment\s+(?:number|no\.?))\s*(?:est|is|:|#|-|–)?\s*:?\s*\n?\s*([A-Z0-9][A-Z0-9 .\-]{6,38}[A-Z0-9])/gi;
+const LABELLED = /(?:num[ée]ro\s+(?:de\s+|du\s+)?(?:suivi|colis|d[’']exp[ée]dition|tracking|bordereau)|n[°ºo]\.?\s*(?:de\s+|du\s+)?(?:suivi|colis|tracking|bordereau)|(?:suivi|colis|exp[ée]dition|bordereau)\s+n[°ºo]\.?|waybill\s+(?:number|no\.?)|tracking\s+(?:number|no\.?|id|code|#)|tracking\s*:|parcel\s+(?:number|no\.?|id)|shipment\s+(?:number|id)|consignment\s+(?:number|no\.?))\s*(?:est|is|:|#|-|–)?\s*:?\s*\n?\s*([A-Z0-9][A-Z0-9 .\-]{6,38}[A-Z0-9])/gi;
 // Shapes that can be trusted without a label, in a mail that talks about shipping.
 const BARE = [/\b1Z[0-9A-Z]{16}\b/g, /\b[5-9][A-Z][0-9]{11}\b/g, /\b[A-Z]{2}[0-9]{9}[A-Z]{2}\b/g];
 
@@ -79,7 +90,7 @@ const MONTHS: [RegExp, number][] = [
 const monthOf = (word: string): number | null => MONTHS.find(([re]) => re.test(word))?.[1] ?? null;
 const MONTH_WORD = '(janv(?:ier|\\.)?|f[ée]v(?:rier|\\.)?|mars|avr(?:il|\\.)?|mai|juin|juil(?:let|\\.)?|ao[uû]t|sept(?:embre|\\.)?|oct(?:obre|\\.)?|nov(?:embre|\\.)?|d[ée]c(?:embre|\\.)?|january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec)';
 // Words that announce a delivery date, then at most a few words before the date itself.
-const DELIVERY = '(?:livraison|livr[ée]e?s?|arriv\\w+|remis|delivery|delivered|arriving|arrives?|expected|estimated)';
+const DELIVERY = '(?:livraison|livr[ée]e?s?|arriv[\\wéè]+|remis|delivery|delivered|arriving|arrives?|expected|estimated)';
 const GAP = '[^\\n.!?]{0,60}?';
 const DATE_PATTERNS: RegExp[] = [
   new RegExp(`${DELIVERY}${GAP}\\b(\\d{1,2})(?:er|st|nd|rd|th)?\\s+${MONTH_WORD}\\b(?:\\s+(\\d{4}))?`, 'i'), // 12 décembre (2026)
@@ -119,10 +130,10 @@ export function expectedDateIn(text: string, sent: string): string | null {
 }
 
 const STATUS_WORDS: [Status, RegExp][] = [
-  ['delivered', /(?:a|ont) (?:bien )?[ée]t[ée] (?:livr|distribu|d[ée]pos[ée]e?s? dans|remis(?:e|es)? (?:en main|au destinataire|(?:à|a) (?:son|votre) destinataire|contre signature))|(?:colis|commande) (?:est |a [ée]t[ée] )?livr[ée]|est arriv[ée]|(?:has|have|was|were) (?:been )?delivered|\bdelivered:|\blivr[ée]e? ?:/i],
+  ['delivered', /(?:a|ont) (?:bien )?[ée]t[ée] (?:livr|distribu|d[ée]pos[ée]e?s? dans|remis(?:e|es)? (?:en main|au destinataire|(?:à|a) (?:son|votre) destinataire|contre signature))|(?:colis|commande) (?:est |a [ée]t[ée] )?livr[ée]|^\s*livr[ée] ?!|\bdelivered ?!|est arriv[ée]|(?:has|have|was|were) (?:been )?delivered|\bdelivered:|\blivr[ée]e? ?:/i],
   ['pickup', /disponible (?:en|dans|au|à|chez)|vous attend|pr[êe]te? (?:à|a) [êe]tre retir|(?:à|a) retirer|ready (?:for|to) (?:pick ?up|collect)|available for (?:pick ?up|collection)|awaiting collection|waiting for you/i],
   ['problem', /n[’']a pas pu [êe]tre (?:livr|remis|distribu)|[ée]chec de (?:la )?livraison|tentative de livraison|retourn[ée] (?:à|a) l[’']exp[ée]diteur|could not be delivered|delivery (?:attempt )?failed|unable to deliver|returned to (?:the )?sender/i],
-  ['out_for_delivery', /en cours de livraison|en livraison|livr[ée]e? aujourd[’']hui|arrive(?:ra)? aujourd[’']hui|out for delivery|arriving today|delivered today|with (?:the|your) (?:courier|driver)/i],
+  ['out_for_delivery', /en cours de livraison|en livraison|livr[ée]e?s? (?:aujourd[’']hui|ce jour)|arrive(?:ra)? aujourd[’']hui|pr[ée]vue? (?:pour )?aujourd[’']hui|(?:delivery|delivered) (?:is )?today|out for delivery|arriving today|delivered today|with (?:the|your) (?:courier|driver)/i],
   ['in_transit', /exp[ée]di[ée]|a [ée]t[ée] envoy|en route|en chemin|en cours d[’']acheminement|pris en charge|remis au transporteur|a quitt[ée]|\bshipped\b|on its way|on the way|dispatched|in transit|has left/i],
 ];
 /** What a mail says about its parcel. The subject speaks louder than the body. */
@@ -140,6 +151,7 @@ export function merchantOf(from: Mail['from']): string | null {
   if (CARRIERS.some((c) => c.key !== 'amazon' && (c.mention.test(name) || c.mention.test(domain.split('.').slice(-2, -1)[0] ?? '')))) return null;
   // "Amazon.fr", "Commandes Fnac", "noreply": keep a name a person would recognise.
   const clean = name
+    .replace(/^l[’'][ée]quipe\s+/i, '')
     .replace(/\b(?:no-?reply|ne[- ]pas[- ]r[ée]pondre|service client|customer service|notifications?|commandes?|orders?|info|contact|team|[ée]quipe|support)\b/gi, '')
     .replace(/\.(?:fr|com|net|org|eu|de|be|co\.uk)\b/gi, '')
     .replace(/^[\s\-–|:]+|[\s\-–|:]+$/g, '')
@@ -151,11 +163,14 @@ export function merchantOf(from: Mail['from']): string | null {
 
 export const MAX_PER_MAIL = 5;
 
-/** The parcels a mail talks about. Empty for a mail that is not about a shipment. */
-export function extractParcels(mail: Mail, timeZone = 'UTC'): Found[] {
+/**
+ * The parcels a mail talks about. Empty for a mail that is not about a shipment.
+ * `moreLinks`: addresses the mail's own links lead to (see follow.ts).
+ */
+export function extractParcels(mail: Mail, timeZone = 'UTC', moreLinks: string[] = []): Found[] {
   const body = bodyOf(mail);
   const found = new Map<string, { carrier: string; url: string | null }>();
-  for (const link of linksOf(mail)) {
+  for (const link of [...linksOf(mail), ...moreLinks]) {
     const hit = fromLink(link);
     if (hit && !found.has(hit.number)) found.set(hit.number, { carrier: hit.carrier, url: hit.url });
   }
@@ -169,7 +184,7 @@ export function extractParcels(mail: Mail, timeZone = 'UTC'): Found[] {
   for (const text of [mail.subject, body]) {
     for (const m of text.matchAll(LABELLED)) {
       // The capture is greedy: keep the first run that is a plausible number ("6A123 4567 8901 Livraison" → stop at the word).
-      const token = m[1].split(/\s{2,}|\n/)[0].replace(/\s+(?=[A-Za-z]{3,}\b)[A-Za-z].*$/, '');
+      const token = m[1].split(/\s{2,}|\n/)[0].replace(/\s+[A-Za-z]+\b.*$/, '');
       add(token);
     }
   }

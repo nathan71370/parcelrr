@@ -7,6 +7,7 @@ import { createLaPosteTracker } from './carriers/laposte.ts';
 import { dayIn, DEFAULT_TIME_ZONE } from './dates.ts';
 import { openDb } from './db.ts';
 import { createAnthropicClient, createEnricher, createOpenAiClient, providerOf } from './llm.ts';
+import { createFollower } from './follow.ts';
 import { createMailReader, type MailConfig } from './mail.ts';
 import { channelsFrom } from './notify.ts';
 
@@ -48,6 +49,7 @@ try {
   process.exit(1);
 }
 
+const followLinks = env('MAIL_FOLLOW_LINKS') === 'true';
 const llmKey = env('LLM_API_KEY');
 const llmProvider = llmKey ? providerOf(llmKey, env('LLM_PROVIDER')) : undefined;
 const llm = !llmKey
@@ -69,11 +71,11 @@ const mcpToken = env('MCP_TOKEN');
 const { app, refresh } = createApp({
   db, staticDir, timeZone, lang, trackers, channels, llm: !!llm, mcpToken, log,
   keepDays: num('DELIVERED_KEEP_DAYS', 14, 1),
-  mail: mailConfig ? (ctx) => createMailReader(ctx, mailConfig, llm ? createEnricher(llm, timeZone) : undefined) : undefined,
+  mail: mailConfig ? (ctx) => createMailReader(ctx, mailConfig, llm ? createEnricher(llm, timeZone) : undefined, followLinks ? createFollower() : undefined) : undefined,
 });
 
 serve({ fetch: app.fetch, port, hostname: '0.0.0.0' }, (info) => {
-  log(`listening on http://0.0.0.0:${info.port} (mail: ${mailConfig ? `${mailConfig.user} on ${mailConfig.host}` : 'off'}, live tracking: ${Object.keys(trackers).join(', ') || 'off'}, notifications: ${channels.map((c) => c.key).join(', ') || 'off'}, AI: ${llmProvider ?? 'off'}, MCP: ${mcpToken ? 'on' : 'off'}, time zone: ${timeZone}, language: ${lang})`);
+  log(`listening on http://0.0.0.0:${info.port} (mail: ${mailConfig ? `${mailConfig.user} on ${mailConfig.host}${followLinks ? ', following tracking links' : ''}` : 'off'}, live tracking: ${Object.keys(trackers).join(', ') || 'off'}, notifications: ${channels.map((c) => c.key).join(', ') || 'off'}, AI: ${llmProvider ?? 'off'}, MCP: ${mcpToken ? 'on' : 'off'}, time zone: ${timeZone}, language: ${lang})`);
 });
 
 // Mails and carriers are checked in the background, every few minutes.

@@ -4,7 +4,8 @@ import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import type { Ctx } from './ctx.ts';
 import { getSetting, setSetting } from './db.ts';
-import { extractParcels, looksLikeShipping, type Found, type Mail } from './extract.ts';
+import { extractParcels, looksLikeShipping, trackingAnchors, type Found, type Mail } from './extract.ts';
+import type { Follower } from './follow.ts';
 import { ingestFound } from './parcels.ts';
 
 export type MailConfig = {
@@ -27,8 +28,13 @@ const MAX_PER_SCAN = 500;
 const STALE_MS = 24 * 3_600_000;
 
 /** Handles one mail, whatever brought it. */
-export async function handleMail(ctx: Ctx, mail: Mail, opts: { silent?: boolean; enrich?: Enricher } = {}): Promise<{ created: number; updated: number }> {
+export async function handleMail(ctx: Ctx, mail: Mail, opts: { silent?: boolean; enrich?: Enricher; follow?: Follower } = {}): Promise<{ created: number; updated: number }> {
   let found = extractParcels(mail, ctx.timeZone);
+  // Nothing written in the mail itself: the number may be behind its "track my order" link.
+  if (!found.length && opts.follow && looksLikeShipping(mail)) {
+    const anchors = trackingAnchors(mail);
+    if (anchors.length) found = extractParcels(mail, ctx.timeZone, await opts.follow(anchors));
+  }
   if (opts.enrich && (found.length || looksLikeShipping(mail))) {
     try {
       found = await opts.enrich(mail, found);
@@ -41,7 +47,7 @@ export async function handleMail(ctx: Ctx, mail: Mail, opts: { silent?: boolean;
   return out;
 }
 
-export function createMailReader(ctx: Ctx, cfg: MailConfig, enrich?: Enricher) {
+export function createMailReader(ctx: Ctx, cfg: MailConfig, enrich?: Enricher, follow?: Follower) {
   let running: Promise<ScanResult> | null = null;
 
   async function scan(): Promise<ScanResult> {
@@ -67,7 +73,7 @@ export function createMailReader(ctx: Ctx, cfg: MailConfig, enrich?: Enricher) {
           const date = parsed.date?.getTime() ?? (msg.internalDate instanceof Date ? msg.internalDate.getTime() : ctx.now());
           const mail: Mail = { from: { name: sender?.name ?? '', address: sender?.address ?? '' }, subject: parsed.subject ?? '', text: parsed.text ?? '', html: typeof parsed.html === 'string' ? parsed.html : '', date };
           // Old mail (a first reading replays weeks of it) fills the list without ringing for each parcel.
-          const r = await handleMail(ctx, mail, { silent: first || date < ctx.now() - STALE_MS, enrich });
+          const r = await handleMail(ctx, mail, { silent: first || date < ctx.now() - STALE_MS, enrich, follow });
           result.read++;
           result.created += r.created;
           result.updated += r.updated;

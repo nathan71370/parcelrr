@@ -73,6 +73,7 @@ Everything is set through environment variables; [`.env.example`](.env.example) 
 | `IMAP_HOST`, `IMAP_PORT`, `IMAP_USER`, `IMAP_PASSWORD` | The mailbox to read. Mail reading is off while one is empty. | port `993` |
 | `IMAP_MAILBOX` | Folder to read. | `INBOX` |
 | `MAIL_LOOKBACK_DAYS` | How far back the first reading goes. | `14` |
+| `MAIL_FOLLOW_LINKS` | `true` follows a mail's "track my order" link when the mail gives no tracking number (redirects only; the shop sees a click). | `false` |
 | `CHECK_INTERVAL_MINUTES` | How often mails and carriers are checked. | `10` |
 | `DELIVERED_KEEP_DAYS` | Delivered parcels are archived after this long. | `14` |
 | `LAPOSTE_API_KEY` | Live tracking of Colissimo, Chronopost and tracked letters. Free key on [developer.laposte.fr](https://developer.laposte.fr) ("Suivi v2"). | off |
