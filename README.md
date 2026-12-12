@@ -76,7 +76,7 @@ Everything is set through environment variables; [`.env.example`](.env.example) 
 | `MAIL_FOLLOW_LINKS` | `true` follows a mail's "track my order" link when the mail gives no tracking number (redirects only; the shop sees a click). | `false` |
 | `CHECK_INTERVAL_MINUTES` | How often mails and carriers are checked. | `10` |
 | `DELIVERED_KEEP_DAYS` | Delivered parcels are archived after this long. | `14` |
-| `LAPOSTE_API_KEY` | Live tracking of Colissimo, Chronopost and tracked letters. Free key on [developer.laposte.fr](https://developer.laposte.fr) ("Suivi v2"). | off |
+| `LAPOSTE_API_KEY` | Live tracking of Colissimo, Chronopost and tracked letters. Free key on [developer.laposte.fr](https://developer.laposte.fr) ("Suivi v2"); the site asks for a La Poste business account. Without a key these parcels are followed through their mails. | off |
 | `GOTIFY_URL`, `GOTIFY_TOKEN`, `GOTIFY_PRIORITY` | Notifications on Gotify (an application token). | off, priority `5` |
 | `NTFY_URL`, `NTFY_TOKEN` | Notifications on ntfy: the full topic address, and a token if the topic is protected. | off |
 | `APPRISE_URL` | Notifications through an [Apprise API](https://github.com/caronc/apprise-api) server (its `/notify/…` address). | off |
