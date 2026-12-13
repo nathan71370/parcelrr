@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
+import { DateField } from '@azrodorza/inkrr/react';
 import { api } from './api.ts';
 import { Sheet } from './components/Sheet.tsx';
-import { t } from './i18n.ts';
+import { lang, t } from './i18n.ts';
 import { agoLabel, dayLabel } from './labels.ts';
 import { appStore, carrierLabel, closeAll, openParcel, useApp } from './state.ts';
 import { NOTIFY_KINDS, parcelName, type Parcel, type ParcelEvent } from './types.ts';
@@ -104,7 +105,7 @@ export function ParcelSheet({ p }: { p: Parcel }) {
             <label><span>{t.parcel.name}</span><input className="field" value={title} maxLength={80} placeholder={t.parcel.namePlaceholder} onChange={(e) => setTitle(e.target.value)} autoFocus /></label>
             <div className="form-row">
               <label><span>{t.parcel.carrier}</span><CarrierSelect value={carrier} onChange={setCarrier} /></label>
-              <label><span>{t.parcel.expectedDate}</span><input className="field" type="date" value={expected} onChange={(e) => setExpected(e.target.value)} /></label>
+              <label><span>{t.parcel.expectedDate}</span><DateField value={expected} onChange={setExpected} lang={lang} /></label>
             </div>
             {error && <p className="form-error" role="alert">{error}</p>}
             <div className="form-actions"><button type="submit" className="btn" disabled={busy}>{t.parcel.save}</button></div>
