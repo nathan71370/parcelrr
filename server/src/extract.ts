@@ -135,11 +135,16 @@ export function expectedDateIn(text: string, sent: string): string | null {
 
 const STATUS_WORDS: [Status, RegExp][] = [
   ['delivered', /(?:a|ont) (?:bien )?[ée]t[ée] (?:livr|distribu|d[ée]pos[ée]e?s? dans|remis(?:e|es)? (?:en main|au destinataire|(?:à|a) (?:son|votre) destinataire|contre signature))|(?:colis|commande) (?:est |a [ée]t[ée] )?livr[ée]|^\s*livr[ée] ?!|\bdelivered ?!|est arriv[ée]|(?:has|have|was|were) (?:been )?delivered|\bdelivered:|\blivr[ée]e? ?:/i],
-  ['pickup', /disponible (?:en|dans|au|à|chez)|(?:colis|commande)[^\n.!?]{0,40} est disponible|vous attend|pr[êe]te? (?:à|a) [êe]tre retir|(?:à|a) retirer|ready (?:for|to) (?:pick ?up|collect)|available for (?:pick ?up|collection)|awaiting collection|waiting for you/i],
+  ['pickup', /disponible (?:en|dans|au|à|chez)|(?<!\bde (?:votre|vos|la|ma|mon) )(?:colis|commande)[^\n.!?]{0,40} est disponible|vous attend|pr[êe]te? (?:à|a) [êe]tre retir|(?:à|a) retirer|ready (?:for|to) (?:pick ?up|collect)|available for (?:pick ?up|collection)|awaiting collection|waiting for you/i],
   ['problem', /n[’']a pas pu [êe]tre (?:livr|remis|distribu)|[ée]chec de (?:la )?livraison|tentative de livraison|retourn[ée] (?:à|a) l[’']exp[ée]diteur|could not be delivered|delivery (?:attempt )?failed|unable to deliver|returned to (?:the )?sender/i],
   ['out_for_delivery', /en cours de livraison|en livraison|livr[ée]e?s? (?:aujourd[’']hui|ce jour)|arrive(?:ra)? aujourd[’']hui|pr[ée]vue? (?:pour )?aujourd[’']hui|(?:delivery|delivered) (?:is )?today|out for delivery|arriving today|delivered today|with (?:the|your) (?:courier|driver)/i],
   ['in_transit', /exp[ée]di[ée]|a [ée]t[ée] envoy|en route|en chemin|en cours d[’']acheminement|pris en charge|remis au transporteur|a quitt[ée]|\bshipped\b|on its way|on the way|dispatched|in transit|has left/i],
 ];
+/**
+ * The status to keep between the mail's description block and its words. The block is the surer of the two, but it
+ * has no value for "out for delivery": a carrier writes "in transit" there until the parcel is delivered.
+ */
+const statusOf = (described: Status | null, words: Status | null): Status | null => (described === 'in_transit' && words === 'out_for_delivery' ? words : described ?? words);
 /** What a mail says about its parcel. The subject speaks louder than the body. */
 export function statusIn(subject: string, body: string): Status | null {
   for (const text of [subject, body.slice(0, 1500)]) {
@@ -257,7 +262,7 @@ export function extractParcels(mail: Mail, timeZone = 'UTC', moreLinks: string[]
   // A code belongs to one parcel: with several in the mail there is no telling which.
   const code = found.size === 1 && status !== 'delivered' ? codeIn(htmlToText(mail.html) || body) : null;
   return [...found].slice(0, MAX_PER_MAIL).map(([number, f]) => ({ number, carrier: f.carrier, url: f.url, merchant: f.carrier === 'amazon' ? 'Amazon' : (merchantNamed(described.get(number)?.merchant) ?? merchant),
-    status: described.get(number)?.status ?? status,
+    status: statusOf(described.get(number)?.status ?? null, status),
     expectedDate: expectedDate ?? described.get(number)?.expectedDate ?? null,
     code, pickupPoint: described.get(number)?.pickupPoint ?? null,
   }));

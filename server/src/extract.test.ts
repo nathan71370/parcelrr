@@ -144,3 +144,21 @@ test('a locker mail gives the parcel, where it waits and its code', () => {
   const [q] = extractParcels(mail({ from: { name: 'Mondial Relay', address: 'noreply@mondialrelay.example' }, subject: 'Votre colis 12345678 est disponible', html: html.replace(/<script[\s\S]*<\/script>/, '') }));
   assert.deepEqual([q.carrier, q.number, q.status, q.code], ['mondialrelay', '12345678', 'pickup', '441362']);
 });
+
+test('a carrier block that only says "in transit" does not hide a mail that says the parcel is out for delivery', () => {
+  const block = (status: string) => `<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@type': 'ParcelDelivery', trackingNumber: '00ABCD1E', trackingUrl: '',
+    deliveryStatus: 'https://schema.org/OrderInTransit', partOfOrder: { '@type': 'Order', merchant: { '@type': 'Organization', name: 'La Boutique' }, orderStatus: `https://schema.org/${status}` } })}</script>`;
+  const gls = { name: 'GLS France', address: 'no_reply@gls-france.example' };
+  const html = `<div>Bonjour, votre colis est en cours de livraison</div><div>Numéro de colis</div><div>00ABCD1E</div>`;
+  const [p] = extractParcels(mail({ from: gls, subject: "Votre colis est en livraison aujourd'hui", html: html + block('OrderInTransit') }));
+  assert.deepEqual([p.carrier, p.number, p.status], ['gls', '00ABCD1E', 'out_for_delivery']);
+  // The block still wins when it says more than "in transit".
+  const [q] = extractParcels(mail({ from: gls, subject: "Votre colis est en livraison aujourd'hui", html: html + block('OrderDelivered') }));
+  assert.equal(q.status, 'delivered');
+});
+
+test('a delivery slot that "is available" is not a parcel waiting to be collected', () => {
+  assert.notEqual(statusIn('L’heure estimée de livraison de votre colis est disponible', 'Bonjour, votre créneau de livraison est maintenant disponible. Consultez votre suivi.'), 'pickup');
+  assert.equal(statusIn('Votre colis est disponible', ''), 'pickup');
+  assert.equal(statusIn('Votre colis La Boutique est disponible en point relais', ''), 'pickup');
+});
