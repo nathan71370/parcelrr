@@ -35,6 +35,8 @@ export type Parcel = {
   lastEventAt: number | null;
   /** where to collect it, when the carrier says so */
   pickupPoint: string | null;
+  /** the time window the driver announces for the delivery, as instants; null when none is known */
+  slot: { from: number; to: number } | null;
   /** the code to give the courier or to type at the locker, when a mail gave one */
   code: string | null;
   source: 'mail' | 'manual' | 'assistant';
@@ -58,10 +60,10 @@ export type ParcelEvent = {
 };
 
 /** What can trigger a notification. */
-export const NOTIFY_KINDS = ['new', 'in_transit', 'out_for_delivery', 'pickup', 'delivered', 'problem'] as const;
+export const NOTIFY_KINDS = ['new', 'in_transit', 'out_for_delivery', 'slot', 'pickup', 'delivered', 'problem'] as const;
 export type NotifyKind = (typeof NOTIFY_KINDS)[number];
 export type NotifyPrefs = Record<NotifyKind, boolean>;
-export const DEFAULT_NOTIFY: NotifyPrefs = { new: true, in_transit: false, out_for_delivery: true, pickup: true, delivered: true, problem: true };
+export const DEFAULT_NOTIFY: NotifyPrefs = { new: true, in_transit: false, out_for_delivery: true, slot: true, pickup: true, delivered: true, problem: true };
 
 export type CarrierInfo = { key: string; name: string; /** a carrier API answers for it, and its key is set */ live: boolean; /** a carrier API exists for it */ liveCapable: boolean };
 

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { createTheme } from '@azrodorza/inkrr';
 import { LangToggle, ThemeToggle } from '@azrodorza/inkrr/react';
 import { lang, langStore, t } from './i18n.ts';
-import { dayLabel, groupParcels, tileOf } from './labels.ts';
+import { dayLabel, groupParcels, slotLabel, tileOf } from './labels.ts';
 import { AddSheet, ParcelSheet, SettingsSheet } from './Sheets.tsx';
 import { appStore, carrierLabel, openAdd, openParcel, openSettings, uiStore, useApp, useUi } from './state.ts';
 import { parcelName, type Parcel } from './types.ts';
@@ -24,7 +24,7 @@ function Row({ p, today }: { p: Parcel; today: string }) {
   const late = !done && !!p.expectedDate && p.expectedDate < today;
   const when = done ? (day ? t.deliveredOn(dayLabel(day, today, t.locale, t.when)) : t.status[p.status])
     : p.status === 'pickup' ? (p.pickupPoint ?? t.status.pickup)
-      : p.expectedDate ? (late ? t.late : t.expected)(dayLabel(p.expectedDate, today, t.locale, t.when)) : t.noDate;
+      : slotLabel(p, t.locale) ?? (p.expectedDate ? (late ? t.late : t.expected)(dayLabel(p.expectedDate, today, t.locale, t.when)) : t.noDate);
   // The code comes first: it is what is needed on the doorstep or at the locker.
   const detail = !done && p.code ? `Code ${p.code} · ${when}` : when;
   return (

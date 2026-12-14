@@ -1,5 +1,6 @@
 // Reads a mail and finds the parcels it talks about: tracking links first (the surest), then tracking
 // numbers written in the text. Pure functions, no network: an optional LLM can complete them (see llm.ts).
+import { glsRefIn } from './carriers/gls.ts';
 import { CARRIERS, fromLink, guessCarrier, normalizeNumber, pageOf } from './carriers/index.ts';
 import { dayIn } from './dates.ts';
 import type { Status } from './types.ts';
@@ -16,6 +17,8 @@ export type Mail = {
 };
 
 export type Found = {
+  /** what the mail gives to ask the carrier about this parcel, when its tracker needs more than the number */
+  ref?: string | null;
   number: string;
   carrier: string;
   url: string | null;
@@ -265,5 +268,7 @@ export function extractParcels(mail: Mail, timeZone = 'UTC', moreLinks: string[]
     status: statusOf(described.get(number)?.status ?? null, status),
     expectedDate: expectedDate ?? described.get(number)?.expectedDate ?? null,
     code, pickupPoint: described.get(number)?.pickupPoint ?? null,
+    // The key of the carrier's own page is only trusted when the mail is about one parcel.
+    ref: f.carrier === 'gls' && found.size === 1 ? glsRefIn(linksOf(mail)) : null,
   }));
 }

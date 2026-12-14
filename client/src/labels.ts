@@ -45,6 +45,13 @@ export function tileOf(day: string, locale: string): { day: string; month: strin
   return { day: d, month: m };
 }
 
+/** "10:40 – 12:25": the delivery window, in the reader's own time zone. Only while the parcel is on the driver's round. */
+export function slotLabel(p: Pick<Parcel, 'slot' | 'status'>, locale: string, timeZone?: string): string | null {
+  if (!p.slot || p.status !== 'out_for_delivery') return null;
+  const clock = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone });
+  return `${clock.format(p.slot.from)} – ${clock.format(p.slot.to)}`;
+}
+
 export type AgoWords = { now: string; minutes(n: number): string; hours(n: number): string; days(n: number): string };
 export function agoLabel(at: number, now: number, w: AgoWords): string {
   const min = Math.max(0, Math.round((now - at) / 60_000));

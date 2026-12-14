@@ -2,7 +2,7 @@
 import type { Hono } from 'hono';
 import { carrierName, carrierOf, fromLink, guessCarrier, isCarrier, normalizeNumber, OTHER, pageOf, TrackError, trackerFor, type TrackResult } from './carriers/index.ts';
 import type { Ctx } from './ctx.ts';
-import { dayIn, isDay } from './dates.ts';
+import { clockIn, dayIn, isDay } from './dates.ts';
 import { getSetting } from './db.ts';
 import type { Found } from './extract.ts';
 import { MESSAGES, messagesFor } from './messages.ts';
@@ -12,16 +12,18 @@ import { DEFAULT_NOTIFY, isFinal, isStatus, NOTIFY_KINDS, parcelName, STATUSES, 
 type Row = {
   id: number; number: string | null; carrier: string; title: string | null; merchant: string | null; url: string | null; status: string;
   expected_date: string | null; delivered_date: string | null; last_event: string | null; last_event_at: number | null; pickup_point: string | null; code: string | null;
+  track_ref: string | null; slot_from: number | null; slot_to: number | null;
   source: string; archived: number; check_error: string | null; checked_at: number | null; created_at: number; updated_at: number;
 };
 
 const toParcel = (r: Row, ctx: Ctx): Parcel => ({
   id: r.id, number: r.number, carrier: r.carrier, title: r.title, merchant: r.merchant, url: r.url,
   status: isStatus(r.status) ? r.status : 'pending',
-  expectedDate: r.expected_date, deliveredDate: r.delivered_date, lastEvent: r.last_event, lastEventAt: r.last_event_at, pickupPoint: r.pickup_point, code: r.code,
+  expectedDate: r.expected_date, deliveredDate: r.delivered_date, lastEvent: r.last_event, lastEventAt: r.last_event_at, pickupPoint: r.pickup_point,
+  slot: r.slot_from !== null && r.slot_to !== null ? { from: r.slot_from, to: r.slot_to } : null, code: r.code,
   source: r.source === 'mail' || r.source === 'assistant' ? r.source : 'manual',
   archived: !!r.archived,
-  live: !!r.number && !!trackerFor(r.carrier, ctx.trackers),
+  live: !!r.number && !!trackerFor(r.carrier, ctx.trackers) && (!carrierOf(r.carrier)?.needsRef || !!r.track_ref),
   checkError: r.check_error, checkedAt: r.checked_at, createdAt: r.created_at, updatedAt: r.updated_at,
 });
 
@@ -37,6 +39,8 @@ export function parcelByNumber(ctx: Ctx, number: string): Parcel | undefined {
   const r = ctx.db.prepare('SELECT * FROM parcels WHERE number = ?').get(number) as Row | undefined;
   return r && toParcel(r, ctx);
 }
+/** What a mail gave to ask the carrier about a parcel. Kept on the server: it opens the carrier's page for that parcel. */
+const trackRefOf = (ctx: Ctx, id: number): string | null => (ctx.db.prepare('SELECT track_ref FROM parcels WHERE id = ?').get(id) as { track_ref: string | null } | undefined)?.track_ref ?? null;
 export function eventsOf(ctx: Ctx, id: number): ParcelEvent[] {
   return (ctx.db.prepare('SELECT id, at, status, text, source FROM events WHERE parcel_id = ? ORDER BY at DESC, id DESC').all(id) as { id: number; at: number; status: string | null; text: string; source: string }[])
     .map((e) => ({ id: e.id, at: e.at, status: isStatus(e.status) ? e.status : null, text: e.text, source: e.source === 'carrier' || e.source === 'mail' ? e.source : 'user' }));
@@ -59,6 +63,11 @@ export function notifyPrefs(ctx: Ctx): NotifyPrefs {
 const kindOf = (s: Status): NotifyKind | null => (s === 'returned' ? 'problem' : s === 'pending' || s === 'info_received' ? null : s);
 
 /** Tells every channel about a parcel, when the owner asked for this kind of news. Never throws. */
+/** "10:40 – 12:25", when the window is worth saying: the parcel is on the driver's round. */
+const slotOf = (ctx: Ctx, p: Parcel): string | null => (p.slot && p.status === 'out_for_delivery' ? `${clockIn(p.slot.from, ctx.timeZone)} – ${clockIn(p.slot.to, ctx.timeZone)}` : null);
+/** A window that moves by less than this is not announced again. */
+const SLOT_SHIFT_MS = 30 * 60_000;
+
 export async function notifyParcel(ctx: Ctx, p: Parcel, kind: NotifyKind): Promise<void> {
   if (!ctx.channels.length || !notifyPrefs(ctx)[kind]) return;
   const m = MESSAGES[ctx.lang];
@@ -67,7 +76,9 @@ export async function notifyParcel(ctx: Ctx, p: Parcel, kind: NotifyKind): Promi
   if (kind !== 'new' && p.lastEvent) lines.push(p.lastEvent);
   if (p.code && !isFinal(p.status)) lines.push(m.notify.code(p.code));
   if (p.status === 'pickup' && p.pickupPoint) lines.push(m.notify.pickupAt(p.pickupPoint));
-  if (p.expectedDate && !isFinal(p.status) && p.status !== 'pickup') {
+  const slot = slotOf(ctx, p);
+  if (slot) lines.push(m.notify.slot(slot));
+  if (p.expectedDate && !isFinal(p.status) && p.status !== 'pickup' && !slot) {
     const today = ctx.today();
     const tomorrow = dayIn(Date.parse(`${today}T12:00:00Z`) + 86_400_000, 'UTC');
     const when = p.expectedDate === today ? m.notify.today : p.expectedDate === tomorrow ? m.notify.tomorrow
@@ -77,7 +88,7 @@ export async function notifyParcel(ctx: Ctx, p: Parcel, kind: NotifyKind): Promi
   const carrier = carrierName(p.carrier);
   const ref = [carrier !== name ? carrier : '', p.number ?? ''].filter(Boolean).join(' ');
   if (ref) lines.push(ref);
-  const title = kind === 'new' ? `${m.notify.new} · ${name}` : `${name} · ${m.status[p.status]}`;
+  const title = kind === 'new' ? `${m.notify.new} · ${name}` : kind === 'slot' ? `${name} · ${m.notify.slotTitle}` : `${name} · ${m.status[p.status]}`;
   const failed = await sendAll(ctx.channels, { kind, title, message: lines.join('\n') || m.status[p.status], url: p.url, parcel: p });
   for (const f of failed) ctx.log(`notification to ${f.channel} failed: ${f.error}`);
 }
@@ -105,8 +116,8 @@ export async function ingestFound(ctx: Ctx, f: Found, mail: { subject: string; d
   if (!existing) {
     const status = f.status ?? 'info_received';
     const p = insertParcel(ctx, { number: f.number, carrier: f.carrier, merchant: f.merchant, url: f.url, status, expectedDate: f.expectedDate, source: 'mail' });
-    ctx.db.prepare('UPDATE parcels SET last_event = ?, last_event_at = ?, delivered_date = ?, code = ?, pickup_point = ? WHERE id = ?')
-      .run(m.event.mail(subject), mail.date, status === 'delivered' ? dayIn(mail.date, ctx.timeZone) : null, f.code, f.pickupPoint, p.id);
+    ctx.db.prepare('UPDATE parcels SET last_event = ?, last_event_at = ?, delivered_date = ?, code = ?, pickup_point = ?, track_ref = ? WHERE id = ?')
+      .run(m.event.mail(subject), mail.date, status === 'delivered' ? dayIn(mail.date, ctx.timeZone) : null, f.code, f.pickupPoint, f.ref ?? null, p.id);
     addEvent(ctx, p.id, mail.date, status, m.event.mail(subject), 'mail');
     const created = oneParcel(ctx, p.id)!;
     // A carrier that answers says more right away: one notification, with what it said.
@@ -129,6 +140,8 @@ export async function ingestFound(ctx: Ctx, f: Found, mail: { subject: string; d
   const newCode = !!f.code && f.code !== existing.code && !existing.archived && !isFinal(existing.status);
   if (newCode) set('code', f.code);
   if (f.pickupPoint && !existing.pickupPoint) set('pickup_point', f.pickupPoint);
+  // The carrier is asked with it from the next round on.
+  if (f.ref && f.ref !== trackRefOf(ctx, existing.id)) set('track_ref', f.ref);
   let moved: Status | null = null;
   if (!answered && !existing.archived && !isFinal(existing.status)) {
     const newer = mail.date >= (existing.lastEventAt ?? 0);
@@ -165,23 +178,28 @@ export async function applyTracking(ctx: Ctx, p: Parcel, r: TrackResult, opts: {
     last_event: last ? last.text : p.lastEvent,
     last_event_at: last ? last.at : p.lastEventAt,
     pickup_point: r.pickupPoint ?? p.pickupPoint,
+    // A window lasts as long as the round: gone once the parcel is no longer on it, kept when the carrier was not asked.
+    slot: status !== 'out_for_delivery' ? null : r.slot === undefined ? p.slot : r.slot,
   };
   const changed = next.status !== p.status || next.carrier !== p.carrier || next.url !== p.url || next.expected_date !== p.expectedDate || next.delivered_date !== p.deliveredDate
-    || next.last_event !== p.lastEvent || next.last_event_at !== p.lastEventAt || next.pickup_point !== p.pickupPoint;
-  ctx.db.prepare(`UPDATE parcels SET status = ?, carrier = ?, url = ?, expected_date = ?, delivered_date = ?, last_event = ?, last_event_at = ?, pickup_point = ?, check_error = NULL, checked_at = ?, updated_at = ? WHERE id = ?`)
-    .run(next.status, next.carrier, next.url, next.expected_date, next.delivered_date, next.last_event, next.last_event_at, next.pickup_point, ctx.now(), changed ? ctx.now() : p.updatedAt, p.id);
+    || next.last_event !== p.lastEvent || next.last_event_at !== p.lastEventAt || next.pickup_point !== p.pickupPoint
+    || next.slot?.from !== p.slot?.from || next.slot?.to !== p.slot?.to;
+  ctx.db.prepare(`UPDATE parcels SET status = ?, carrier = ?, url = ?, expected_date = ?, delivered_date = ?, last_event = ?, last_event_at = ?, pickup_point = ?, slot_from = ?, slot_to = ?, check_error = NULL, checked_at = ?, updated_at = ? WHERE id = ?`)
+    .run(next.status, next.carrier, next.url, next.expected_date, next.delivered_date, next.last_event, next.last_event_at, next.pickup_point, next.slot?.from ?? null, next.slot?.to ?? null, ctx.now(), changed ? ctx.now() : p.updatedAt, p.id);
   const after = oneParcel(ctx, p.id)!;
-  const kind = after.status !== p.status ? kindOf(after.status) : null;
+  // A status that moves says the window with it; a window that appears or shifts later is news of its own.
+  const kind = after.status !== p.status ? kindOf(after.status)
+    : after.slot && (!p.slot || Math.abs(after.slot.from - p.slot.from) >= SLOT_SHIFT_MS || Math.abs(after.slot.to - p.slot.to) >= SLOT_SHIFT_MS) ? 'slot' as const : null;
   if (kind && !opts.silent) await notifyParcel(ctx, after, kind);
   return after;
 }
 
 /** Asks the carrier about one parcel, if a carrier answers for it. Never throws: a failure is written on the parcel. */
 export async function checkParcel(ctx: Ctx, p: Parcel, opts: { silent?: boolean } = {}): Promise<Parcel> {
-  const track = p.number ? trackerFor(p.carrier, ctx.trackers) : undefined;
+  const track = p.live ? trackerFor(p.carrier, ctx.trackers) : undefined;
   if (!track || !p.number) return p;
   try {
-    return await applyTracking(ctx, p, await track(p.number, { lang: ctx.lang, timeZone: ctx.timeZone }), opts);
+    return await applyTracking(ctx, p, await track(p.number, { lang: ctx.lang, timeZone: ctx.timeZone, ref: trackRefOf(ctx, p.id) }), opts);
   } catch (e) {
     const kind = e instanceof TrackError ? e.kind : 'unavailable';
     // "Not found" is the normal answer for a label that was just printed: not worth a log line.

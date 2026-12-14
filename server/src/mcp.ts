@@ -35,7 +35,9 @@ export function createMcpServer(ctx: Ctx, refresh?: () => Promise<unknown>): Mcp
   const out = (p: Parcel) => ({
     id: p.id, name: nameOf(p), carrier: carrierName(p.carrier) || 'unknown', trackingNumber: p.number, status: p.status,
     expectedDate: p.expectedDate, deliveredDate: p.deliveredDate, lastEvent: p.lastEvent, lastEventAt: p.lastEventAt ? new Date(p.lastEventAt).toISOString() : null,
-    pickupPoint: p.pickupPoint, deliveryCode: isFinal(p.status) ? null : p.code, trackingUrl: p.url, archived: p.archived,
+    pickupPoint: p.pickupPoint, deliveryCode: isFinal(p.status) ? null : p.code,
+    // The time window the driver announces, on the day of delivery.
+    deliveryWindow: p.slot && p.status === 'out_for_delivery' ? { from: new Date(p.slot.from).toISOString(), to: new Date(p.slot.to).toISOString() } : null, trackingUrl: p.url, archived: p.archived,
     // Without a carrier API for this parcel, its news only comes from the mails received about it.
     liveTracking: p.live,
   });

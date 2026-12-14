@@ -179,3 +179,63 @@ test('a delivery code found in a later mail is kept and announced, even when a c
   assert.equal(p.status, 'delivered');
   assert.doesNotMatch(r.sent.at(-1)!.message, /323128/);
 });
+
+test('a GLS parcel is asked live once a mail gave its link, and its time window is announced once', async () => {
+  const s = scripted();
+  const refs: (string | null | undefined)[] = [];
+  const r = rig({ trackers: { gls: async (number, opts) => { refs.push(opts.ref); return s.tracker(number, opts); } } });
+  const ref = 'abcDEF123456abcDEF123456abcDEF123456abcDEF123456';
+  const gls = { name: 'GLS France', address: 'no_reply@gls-france.example' };
+  // A shop's mail gives the number but no GLS link: nobody can be asked yet.
+  await handleMail(r.ctx, mail({ subject: 'Votre commande est en route', text: 'Votre commande est entre les mains de GLS. Numéro de suivi : 00ABCD1E' }));
+  let [p] = (await r.get('/api/state')).body.parcels;
+  assert.deepEqual([p.carrier, p.live, p.slot, refs.length], ['gls', false, null, 0]);
+  // GLS's own mail brings the link.
+  r.advance(HOUR);
+  await handleMail(r.ctx, mail({ from: gls, subject: 'Votre colis arrive bientôt', date: T0 + HOUR, html: `<div>Numéro de colis</div><div>00ABCD1E</div><a href="https://moncolis.gls-france.com/fr/${ref}?TEMPLATE=X">Suivre mon colis</a>` }));
+  [p] = (await r.get('/api/state')).body.parcels;
+  assert.equal(p.live, true);
+  assert.equal(JSON.stringify(p).includes(ref), false);
+  r.sent.length = 0;
+  const from = T0 + 3 * HOUR;
+  const out = { status: 'out_for_delivery' as const, events: [{ at: T0 + 2 * HOUR, text: 'En cours de livraison', status: 'out_for_delivery' as const }] };
+  // On the round, no window yet: the usual notification.
+  s.next({ ...out, slot: null });
+  await r.refresh();
+  assert.deepEqual([refs.at(-1), r.sent.map((n) => n.kind)], [ref, ['out_for_delivery']]);
+  // The window appears: one notification of its own.
+  s.next({ ...out, slot: { from, to: from + 2 * HOUR } });
+  await r.refresh();
+  [p] = (await r.get('/api/state')).body.parcels;
+  assert.deepEqual(p.slot, { from, to: from + 2 * HOUR });
+  assert.deepEqual(r.sent.map((n) => n.kind), ['out_for_delivery', 'slot']);
+  assert.match(r.sent[1].title, /Créneau de livraison/);
+  assert.match(r.sent[1].message, /Livraison entre 13:00 et 15:00/);
+  // It moves by a few minutes, or the planner does not answer: nothing more. It moves by an hour: said again.
+  s.next({ ...out, slot: { from: from + 10 * 60_000, to: from + 2 * HOUR } });
+  await r.refresh();
+  s.next(out);
+  await r.refresh();
+  assert.equal(r.sent.length, 2);
+  assert.notEqual((await r.get('/api/state')).body.parcels[0].slot, null);
+  s.next({ ...out, slot: { from: from + HOUR, to: from + 3 * HOUR } });
+  await r.refresh();
+  assert.deepEqual(r.sent.map((n) => n.kind), ['out_for_delivery', 'slot', 'slot']);
+  // Delivered: the window is gone.
+  s.next({ status: 'delivered', events: [{ at: T0 + 5 * HOUR, text: 'Colis livré', status: 'delivered' }], slot: undefined });
+  await r.refresh();
+  [p] = (await r.get('/api/state')).body.parcels;
+  assert.deepEqual([p.status, p.slot, r.sent.at(-1)?.kind], ['delivered', null, 'delivered']);
+});
+
+test('a parcel that goes out with its window already known says both in one notification', async () => {
+  const s = scripted();
+  const r = rig({ trackers: { gls: s.tracker } });
+  s.next({ status: 'in_transit', events: [{ at: T0, text: 'Colis en transit', status: 'in_transit' }] });
+  await handleMail(r.ctx, mail({ from: { name: 'GLS France', address: 'no_reply@gls-france.example' }, subject: 'Votre colis arrive bientôt', html: '<div>Numéro de colis</div><div>00ABCD1E</div><a href="https://moncolis.gls-france.com/fr/abcDEF123456abcDEF123456abcDEF123456abcDEF123456">Suivre mon colis</a>' }));
+  r.sent.length = 0;
+  s.next({ status: 'out_for_delivery', events: [{ at: T0 + HOUR, text: 'En cours de livraison', status: 'out_for_delivery' }], slot: { from: T0 + 2 * HOUR, to: T0 + 4 * HOUR } });
+  await r.refresh();
+  assert.deepEqual(r.sent.map((n) => n.kind), ['out_for_delivery']);
+  assert.match(r.sent[0].message, /Livraison entre 12:00 et 14:00/);
+});

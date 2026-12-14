@@ -17,6 +17,8 @@ export type TrackResult = {
   pickupPoint?: string | null;
   /** the carrier that really holds the parcel, when the API tells (La Poste answers for Colissimo and Chronopost) */
   carrier?: string;
+  /** the time window the driver announces, as instants; null = none any more, absent = not asked */
+  slot?: { from: number; to: number } | null;
 };
 
 export type TrackErrorKind = 'not_found' | 'invalid_number' | 'invalid_key' | 'quota' | 'unavailable';
@@ -29,7 +31,7 @@ export class TrackError extends Error {
 }
 
 /** Asks a carrier where a parcel is. Throws a TrackError. */
-export type Tracker = (number: string, opts: { lang: 'fr' | 'en'; timeZone: string }) => Promise<TrackResult>;
+export type Tracker = (number: string, opts: { lang: 'fr' | 'en'; timeZone: string; /** what a mail gave to ask about this parcel, for a carrier that `needsRef` */ ref?: string | null }) => Promise<TrackResult>;
 
 export type Carrier = {
   key: string;
@@ -48,6 +50,8 @@ export type Carrier = {
   keepLink?: boolean;
   /** Key of the tracker that answers for this carrier (see `Trackers`). */
   tracker?: string;
+  /** The tracker cannot ask with the number alone: it needs the key found in a link of the carrier's mails. */
+  needsRef?: boolean;
 };
 
 const enc = encodeURIComponent;
@@ -108,7 +112,7 @@ export const CARRIERS: Carrier[] = [
     page: (n) => `https://www.ups.com/track?tracknum=${enc(n)}`,
   },
   {
-    key: 'gls', name: 'GLS',
+    key: 'gls', name: 'GLS', tracker: 'gls', needsRef: true,
     links: [/gls-[a-z]+\.[a-z]{2,3}\/[^\s"'<>]*[?&](?:match|txtRefNo|parcelNo)=([A-Z0-9]{8,20})\b/i],
     mention: /\bgls\b/i,
     shape: /^[A-Z0-9]{8,20}$/,

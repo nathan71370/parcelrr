@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.ts';
 import type { Trackers } from './carriers/index.ts';
+import { createGlsTracker } from './carriers/gls.ts';
 import { createLaPosteTracker } from './carriers/laposte.ts';
 import { dayIn, DEFAULT_TIME_ZONE } from './dates.ts';
 import { openDb } from './db.ts';
@@ -35,6 +36,8 @@ const lang = env('PARCELRR_LANG')?.toLowerCase().startsWith('fr') ? 'fr' : 'en';
 const trackers: Trackers = {};
 const laPosteKey = env('LAPOSTE_API_KEY');
 if (laPosteKey) trackers.laposte = createLaPosteTracker({ apiKey: laPosteKey });
+// GLS France needs no key: the link of its mails is enough. GLS_TRACKING=false leaves these parcels to their mails.
+if (env('GLS_TRACKING') !== 'false') trackers.gls = createGlsTracker();
 
 let channels;
 try {

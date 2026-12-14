@@ -20,10 +20,10 @@ A small self-hosted app that reads your mailbox, finds the parcels on their way,
 ## What it does
 
 - **Finds parcels in your mail.** Parcelrr reads your mailbox over IMAP, read-only, and picks up the tracking links and tracking numbers of shipping mails: carrier, number, shop, announced delivery day. Nothing to type, nothing to forward. It never marks a mail as read, moves or deletes one, and it stores none.
-- **Follows them.** Colissimo, Chronopost and La Poste tracked letters are asked live through La Poste's free API. Every other carrier is followed through the mails it sends you ("shipped", "out for delivery", "ready to collect", "delivered"). Carriers are small modules: adding one that has an API is one file.
+- **Follows them.** Colissimo, Chronopost and La Poste tracked letters are asked live through La Poste's free API. GLS France parcels are asked live too, with the link of GLS's own mails and no key: status, and on the day of delivery the driver's time window ("between 10:40 and 12:25"). Every other carrier is followed through the mails it sends you ("shipped", "out for delivery", "ready to collect", "delivered"). Carriers are small modules: adding one that has an API is one file.
 - **Knows the carriers you use.** Colissimo, Chronopost, La Poste, Mondial Relay, DPD, DHL, UPS, GLS, FedEx, Colis Privé, Relais Colis and Amazon's own deliveries are recognised from their links and number shapes, even behind a shop's click tracker.
 - **Keeps the code you will need.** When a mail gives a code to tell the courier or to type at a locker, Parcelrr keeps it on the parcel, with the pickup point: it is in the notification, on the parcel's sheet and in the assistant's answers.
-- **Tells you.** Notifications on Gotify, ntfy, any service Apprise knows, or a plain webhook: new parcel, out for delivery, ready at a pickup point, delivered, problem. You choose which ones in the app.
+- **Tells you.** Notifications on Gotify, ntfy, any service Apprise knows, or a plain webhook: new parcel, out for delivery, delivery window announced, ready at a pickup point, delivered, problem. You choose which ones in the app.
 - **Answers "what arrives today?"** on the first screen, on `/api/today` for a morning summary, and to an AI assistant through its MCP server.
 - **Optional AI reading.** With an API key (Claude or any OpenAI-compatible service), shipping mails the rules cannot fully read are also read by an LLM. Whatever it answers is checked against the mail: a number that is not written in the mail is thrown away.
 - **Small.** One container, one SQLite file, no account. French and English, light and dark, installable on a phone.
@@ -87,6 +87,7 @@ Everything is set through environment variables; [`.env.example`](.env.example) 
 | `CHECK_INTERVAL_MINUTES` | How often mails and carriers are checked. | `10` |
 | `DELIVERED_KEEP_DAYS` | Delivered parcels are archived after this long. | `14` |
 | `LAPOSTE_API_KEY` | Live tracking of Colissimo, Chronopost and tracked letters. Free key on [developer.laposte.fr](https://developer.laposte.fr) ("Suivi v2"); the site asks for a La Poste business account. Without a key these parcels are followed through their mails. | off |
+| `GLS_TRACKING` | Live tracking of GLS France parcels and their delivery window, from the link of GLS's mails. It asks the service behind GLS's own tracking page, which is not a documented API and may change; `false` follows these parcels through their mails only. | `true` |
 | `GOTIFY_URL`, `GOTIFY_TOKEN`, `GOTIFY_PRIORITY` | Notifications on Gotify (an application token). | off, priority `5` |
 | `NTFY_URL`, `NTFY_TOKEN` | Notifications on ntfy: the full topic address, and a token if the topic is protected. | off |
 | `APPRISE_URL` | Notifications through an [Apprise API](https://github.com/caronc/apprise-api) server (its `/notify/…` address). | off |

@@ -46,6 +46,8 @@ export function openDb(path: string): DatabaseSync {
   // Columns added after the first release.
   const columns = (db.prepare('PRAGMA table_info(parcels)').all() as { name: string }[]).map((c) => c.name);
   if (!columns.includes('code')) db.exec('ALTER TABLE parcels ADD COLUMN code TEXT');
+  // track_ref: what a mail gave to ask the carrier about the parcel; slot_*: the announced delivery window.
+  if (!columns.includes('track_ref')) db.exec('ALTER TABLE parcels ADD COLUMN track_ref TEXT; ALTER TABLE parcels ADD COLUMN slot_from INTEGER; ALTER TABLE parcels ADD COLUMN slot_to INTEGER;');
   return db;
 }
 

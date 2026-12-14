@@ -3,7 +3,7 @@ import { DateField } from '@azrodorza/inkrr/react';
 import { api } from './api.ts';
 import { Sheet } from './components/Sheet.tsx';
 import { lang, t } from './i18n.ts';
-import { agoLabel, dayLabel } from './labels.ts';
+import { agoLabel, dayLabel, slotLabel } from './labels.ts';
 import { appStore, carrierLabel, closeAll, openParcel, useApp } from './state.ts';
 import { NOTIFY_KINDS, parcelName, type Parcel, type ParcelEvent } from './types.ts';
 
@@ -46,6 +46,7 @@ export function ParcelSheet({ p }: { p: Parcel }) {
   const name = parcelName(p, carrierLabel(setup, p.carrier) || t.unknownCarrier);
   const carrierName = carrierLabel(setup, p.carrier) || t.unknownCarrier;
   const done = p.status === 'delivered' || p.status === 'returned';
+  const slot = slotLabel(p, t.locale);
   const act = async (patch: Parameters<typeof api.patchParcel>[1], after?: () => void) => {
     setBusy(true);
     setError(null);
@@ -81,6 +82,7 @@ export function ParcelSheet({ p }: { p: Parcel }) {
           <span>{carrierName}</span>
           {p.number && <button type="button" className="number" onClick={() => void copy()} title={t.parcel.copy}>{p.number}<small>{copied ? t.parcel.copied : ''}</small></button>}
         </p>
+        {slot && <p className="note"><b>{t.parcel.slot}</b> · {slot}</p>}
         {!done && p.code && <p className="note code"><b>{t.parcel.code}</b> · <span>{p.code}</span></p>}
         {p.status === 'pickup' && p.pickupPoint && <p className="note"><b>{t.parcel.pickupAt}</b> · {p.pickupPoint}</p>}
         {p.url && <a className="btn" href={p.url} target="_blank" rel="noreferrer noopener">{t.parcel.track}</a>}
