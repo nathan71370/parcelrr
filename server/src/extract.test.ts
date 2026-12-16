@@ -45,10 +45,41 @@ test('a UPS number needs no label in a shipping mail', () => {
 });
 
 test('an Amazon mail is followed by its order number', () => {
-  const link = 'https://www.amazon.fr/gp/your-account/ship-track?ie=UTF8&orderId=402-1234567-7654321&shipmentId=X';
+  const link = 'https://www.amazon.fr/progress-tracker/package?_encoding=UTF8&orderId=402-1234567-7654321&packageIndex=0&shipmentId=X';
   const [p] = extractParcels(mail({ from: { name: 'Amazon.fr', address: 'confirmation-commande@amazon.fr' }, subject: 'Arrivée prévue aujourd’hui', html: `<a href="${link}">Suivre</a>` }));
   assert.deepEqual([p.carrier, p.number, p.merchant, p.url], ['amazon', '402-1234567-7654321', 'Amazon', link]);
   assert.deepEqual([p.status, p.expectedDate], ['out_for_delivery', '2026-12-10']);
+});
+
+// Amazon draws the four steps of an order in every mail, and wraps its links in a redirect.
+const amazonMail = (subject: string, first: string, inner: string): Mail => {
+  const wrapped = `https://www.amazon.fr/gp/r.html?C=ABC&T=C&U=${encodeURIComponent(inner)}&H=XYZ&ref_=pe_1`;
+  const text = `Vos commandes\n\n${first}\nVotre contrat n’est pas conclu tant que les articles n’ont pas été expédiés.\nCommandé\n\nExpédié\n\nEn cours de livraison\n\nLivré\n\n\nArrive le 22 décembre\n\nN° de commande\n402-1234567-7654321\n`;
+  return mail({ from: { name: 'Amazon.fr', address: 'confirmation-commande@amazon.fr' }, subject, text, html: `<p>${text.replace(/\n/g, '</p><p>')}</p><a href="${wrapped}">Suivez le colis</a>` });
+};
+
+test('the steps Amazon draws in an order confirmation do not say the parcel is out for delivery', () => {
+  const inner = 'https://www.amazon.fr/your-orders/order-details?orderID=402-1234567-7654321&ref_=p_btn';
+  const [p] = extractParcels(amazonMail('Commandé : « Lampe de bureau... »', 'Merci pour votre commande.', inner));
+  assert.deepEqual([p.number, p.status, p.expectedDate], ['402-1234567-7654321', 'info_received', '2026-12-22']);
+  assert.equal(p.url, inner);
+});
+
+test('an Amazon link behind its redirect keeps the page Amazon meant, with the shipment', () => {
+  const inner = 'https://www.amazon.fr/progress-tracker/package?_encoding=UTF8&orderId=402-1234567-7654321&packageIndex=0&shipmentId=TcXl&vt=NOTIFICATIONS&ref_=p_btn';
+  const [p] = extractParcels(amazonMail('Expédié : "Lampe de bureau..."', 'Votre colis a été expédié.', inner));
+  assert.deepEqual([p.status, p.url], ['in_transit', inner]);
+});
+
+test('an Amazon order number alone opens the order page', () => {
+  const [p] = extractParcels(mail({ from: { name: 'Amazon.fr', address: 'x@amazon.fr' }, subject: 'Votre commande a été expédiée', text: 'N° de commande 402-1234567-7654321. Numéro de suivi : 402-1234567-7654321' }));
+  assert.equal(p.url, 'https://www.amazon.fr/your-orders/order-details?orderID=402-1234567-7654321');
+});
+
+test('a list of steps is not a status, a sentence is', () => {
+  assert.equal(statusIn('', 'Ordered\nShipped\nOut for delivery\nDelivered\nArriving Tuesday'), null);
+  assert.equal(statusIn('', 'Commandé\nExpédié\nEn cours de livraison\nLivré\nVotre colis a été livré !'), 'delivered');
+  assert.equal(statusIn('', 'Bonne nouvelle\nEn cours de livraison\nVotre livreur arrive'), 'out_for_delivery');
 });
 
 test('a newsletter gives nothing', () => {

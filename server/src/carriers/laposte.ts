@@ -10,6 +10,9 @@ const API_URL = 'https://api.laposte.fr/suivi/v2/idships/';
 /** Event codes of the API that are not plain "in transit". */
 const BY_CODE: Record<string, Status> = {
   DR1: 'info_received', // declared by the sender
+  // On the morning of the delivery La Poste sends MD1 ("at its delivery site, being prepared for the round") and ticks
+  // "being delivered" on its own timeline: nothing else comes before the delivery itself.
+  MD1: 'out_for_delivery',
   MD2: 'out_for_delivery',
   AG1: 'pickup', // waiting at a counter or a pickup point
   PB1: 'problem',

@@ -148,9 +148,27 @@ const STATUS_WORDS: [Status, RegExp][] = [
  * has no value for "out for delivery": a carrier writes "in transit" there until the parcel is delivered.
  */
 const statusOf = (described: Status | null, words: Status | null): Status | null => (described === 'in_transit' && words === 'out_for_delivery' ? words : described ?? words);
+// Shops draw the life of an order as a row of steps ("Commandé · Expédié · En cours de livraison · Livré") in
+// every mail, whatever step the order is at: three such labels in a row are a drawing, not news.
+const STEP = /^(?:command[ée]e?|commande (?:pass[ée]e|confirm[ée]e|re[çc]ue)|confirm[ée]e?|(?:en )?pr[ée]paration|pr[ée]par[ée]e?|exp[ée]di[ée]e?|en route|en transit|en (?:cours de )?livraison|livr[ée]e?|ordered|order (?:placed|confirmed|received)|confirmed|processing|shipped|dispatched|in transit|on (?:its|the) way|out for delivery|delivered)$/i;
+export function withoutSteps(body: string): string {
+  const lines = body.split('\n');
+  const drop = new Set<number>();
+  let run: number[] = [];
+  const close = () => { if (run.length >= 3) for (const i of run) drop.add(i); run = []; };
+  lines.forEach((line, i) => {
+    const t = line.trim();
+    if (!t) return;
+    if (STEP.test(t)) run.push(i); else close();
+  });
+  close();
+  return drop.size ? lines.filter((_, i) => !drop.has(i)).join('\n') : body;
+}
 /** What a mail says about its parcel. The subject speaks louder than the body. */
 export function statusIn(subject: string, body: string): Status | null {
-  for (const text of [subject, body.slice(0, 1500)]) {
+  // "Commandé : « … »" (Amazon): an order just placed, whatever its small print says about shipping.
+  if (/^\s*(?:command[ée]e?|ordered) ?:/i.test(subject)) return 'info_received';
+  for (const text of [subject, withoutSteps(body).slice(0, 1500)]) {
     for (const [status, re] of STATUS_WORDS) if (re.test(text)) return status;
   }
   return null;

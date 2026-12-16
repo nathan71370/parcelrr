@@ -27,7 +27,7 @@ const demo: Demo[] = [
     [38, 'in_transit', t('Your parcel was handed over to La Poste', 'Votre colis a été pris en charge par La Poste'), 'carrier'],
     [44, 'in_transit', t('Mail: Your order has shipped', 'Mail : Votre commande a été expédiée'), 'mail'],
   ] },
-  { number: '402-7731945-2231167', carrier: 'amazon', merchant: 'Amazon', title: t('Desk lamp', 'Lampe de bureau'), url: 'https://www.amazon.fr/gp/your-account/ship-track?orderId=402-7731945-2231167', status: 'in_transit', expected: 0, events: [
+  { number: '402-7731945-2231167', carrier: 'amazon', merchant: 'Amazon', title: t('Desk lamp', 'Lampe de bureau'), url: 'https://www.amazon.fr/your-orders/order-details?orderID=402-7731945-2231167', status: 'in_transit', expected: 0, events: [
     [20, 'in_transit', t('Mail: Your package has shipped', 'Mail : Votre colis a été expédié'), 'mail'],
   ] },
   { number: '31854672', carrier: 'mondialrelay', merchant: 'Vinted', title: t('Wool jumper', 'Pull en laine'), url: 'https://www.mondialrelay.fr/suivi-de-colis/?numeroExpedition=31854672', status: 'pickup', code: '441362', pickup: t('Station newsagent', 'Tabac de la Gare'), events: [

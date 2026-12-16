@@ -141,12 +141,14 @@ export const CARRIERS: Carrier[] = [
   },
   {
     // Amazon delivers most of its parcels itself: the order number stands for the tracking number.
+    // Its tracking page needs the shipment too (the order alone answers "unable to get the tracking information"):
+    // the link of the mail is kept, and the order page stands in when there is none.
     key: 'amazon', name: 'Amazon', keepLink: true,
-    links: [/amazon\.[a-z.]{2,6}\/[^\s"'<>]*(?:ship-?track|progress-tracker|your-orders|order-details)[^\s"'<>]*[?&]orderI[dD]=([0-9]{3}-[0-9]{7}-[0-9]{7})\b/i],
+    links: [/amazon\.[a-z.]{2,6}\/(?![^\s"'<>]*intent=feedback)[^\s"'<>]*(?:ship-?track|progress-tracker|your-orders|order-details)[^\s"'<>]*[?&]orderI[dD]=([0-9]{3}-[0-9]{7}-[0-9]{7})\b/i],
     mention: /amazon/i,
     shape: /^[0-9]{3}-[0-9]{7}-[0-9]{7}$/,
     distinctive: /^[0-9]{3}-[0-9]{7}-[0-9]{7}$/,
-    page: (n) => `https://www.amazon.fr/gp/your-account/ship-track?orderId=${enc(n)}`,
+    page: (n) => `https://www.amazon.fr/your-orders/order-details?orderID=${enc(n)}`,
   },
 ];
 
@@ -163,6 +165,18 @@ export function normalizeNumber(raw: string): string | null {
   if (/^[0-9]{3}-[0-9]{7}-[0-9]{7}$/.test(v)) return v;
   const n = v.replace(/[\s.\-_]/g, '');
   return /^[A-Z0-9]{8,39}$/.test(n) && (n.match(/[0-9]/g) ?? []).length >= 3 ? n : null;
+}
+
+/** The carrier's own address carried by a click tracker in one of its parameters, when it is about this number. */
+function wrappedIn(link: string, re: RegExp, number: string): string | null {
+  try {
+    for (const v of new URL(link).searchParams.values()) {
+      if (!/^https:\/\/\S+$/i.test(v)) continue;
+      const m = v.match(re);
+      if (m && normalizeNumber(m[1]) === number) return v;
+    }
+  } catch { /* not an address: no inner link */ }
+  return null;
 }
 
 /** The carrier and number a link points to, if it is a tracking link of a known carrier. */
@@ -182,9 +196,10 @@ export function fromLink(link: string): { carrier: string; number: string; url: 
         const m = form.match(re);
         const number = m && normalizeNumber(m[1]);
         if (!number) continue;
-        // A direct link is kept when the page needs more than the number; a wrapped one cannot be trusted to last.
+        // A direct link is kept when the page needs more than the number; a wrapped one cannot be trusted to last,
+        // but the address it wraps can.
         const direct = form === link && /^https:\/\//i.test(link);
-        return { carrier: c.key, number, url: c.keepLink && direct ? link : (c.page(number) ?? link) };
+        return { carrier: c.key, number, url: c.keepLink ? (direct ? link : (wrappedIn(link, re, number) ?? c.page(number) ?? link)) : (c.page(number) ?? link) };
       }
     }
   }

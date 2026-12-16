@@ -20,6 +20,15 @@ test('the last event decides the status', () => {
   assert.equal(r.deliveredDate, null);
 });
 
+test('a parcel being prepared for its round at the delivery site is out for delivery', () => {
+  // What Colissimo really sends on the morning of the delivery: MD1, never MD2.
+  const r = readShipment(shipment([
+    { code: 'MD1', label: 'Votre colis est sur son site de distribution. Nous le préparons pour le mettre en livraison.', date: '2026-12-10T08:34:00+01:00' },
+    { code: 'ET1', label: 'Votre colis est en transit sur nos plateformes logistiques.', date: '2026-12-09T07:54:00+01:00' },
+  ]), TZ);
+  assert.equal(r.status, 'out_for_delivery');
+});
+
 test('delivered, waiting at a pickup point, returned', () => {
   const d = readShipment(shipment([{ code: 'DI1', label: 'Votre colis est livré', date: '2026-12-10T23:30:00+01:00' }], { isFinal: true, holder: 3 }), TZ);
   assert.deepEqual([d.status, d.deliveredDate, d.carrier], ['delivered', '2026-12-10', 'chronopost']);
