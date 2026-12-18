@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { DateField } from '@azrodorza/inkrr/react';
+import { DateField, Select } from '@azrodorza/inkrr/react';
 import { api } from './api.ts';
 import { Sheet } from './components/Sheet.tsx';
 import { lang, t } from './i18n.ts';
@@ -13,13 +13,11 @@ const time = (at: number) => new Intl.DateTimeFormat(t.locale, { day: 'numeric',
 function CarrierSelect({ value, onChange, auto }: { value: string; onChange(v: string): void; auto?: boolean }) {
   const carriers = useApp((s) => s.setup?.carriers ?? []);
   return (
-    <span className="select">
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
-        {auto && <option value="">{t.addForm.auto}</option>}
-        {carriers.map((c) => <option key={c.key} value={c.key}>{c.name}</option>)}
-        <option value="other">{t.addForm.other}</option>
-      </select>
-    </span>
+    <Select
+      value={value}
+      onChange={onChange}
+      options={[...(auto ? [{ value: '', label: t.addForm.auto }] : []), ...carriers.map((c) => ({ value: c.key, label: c.name })), { value: 'other', label: t.addForm.other }]}
+    />
   );
 }
 
