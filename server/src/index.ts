@@ -9,7 +9,7 @@ import { dayIn, DEFAULT_TIME_ZONE } from './dates.ts';
 import { openDb } from './db.ts';
 import { createAnthropicClient, createEnricher, createOpenAiClient, providerOf } from './llm.ts';
 import { createFollower } from './follow.ts';
-import { createMailReader, type MailConfig } from './mail.ts';
+import { createMailReader, mailConfigs } from './mail.ts';
 import { channelsFrom } from './notify.ts';
 
 const env = (k: string) => process.env[k]?.trim() || undefined;
@@ -61,24 +61,19 @@ const llm = !llmKey
     ? createAnthropicClient({ apiKey: llmKey, model: env('LLM_MODEL') ?? 'claude-haiku-5-5' })
     : createOpenAiClient({ baseUrl: env('LLM_BASE_URL') ?? 'https://api.groq.com/openai/v1', apiKey: llmKey, model: env('LLM_MODEL') ?? 'openai/gpt-oss-20b' });
 
-const imapHost = env('IMAP_HOST');
-const imapUser = env('IMAP_USER');
-const imapPassword = env('IMAP_PASSWORD');
-const imapPort = num('IMAP_PORT', 993, 1);
-const mailConfig: MailConfig | undefined = imapHost && imapUser && imapPassword
-  ? { host: imapHost, port: imapPort, secure: (env('IMAP_TLS') ?? (imapPort === 143 ? 'false' : 'true')) !== 'false', user: imapUser, password: imapPassword, mailbox: env('IMAP_MAILBOX') ?? 'INBOX', lookbackDays: num('MAIL_LOOKBACK_DAYS', 14, 0) }
-  : undefined;
+const { configs: mailboxes, problems: mailProblems } = mailConfigs(process.env);
+for (const problem of mailProblems) log(`mail: ${problem}`);
 
 const db = openDb(join(dataDir, 'parcelrr.db'));
 const mcpToken = env('MCP_TOKEN');
 const { app, refresh } = createApp({
   db, staticDir, timeZone, lang, trackers, channels, llm: !!llm, mcpToken, log,
   keepDays: num('DELIVERED_KEEP_DAYS', 14, 1),
-  mail: mailConfig ? (ctx) => createMailReader(ctx, mailConfig, llm ? createEnricher(llm, timeZone) : undefined, followLinks ? createFollower() : undefined) : undefined,
+  mail: mailboxes.length ? (ctx) => createMailReader(ctx, mailboxes, llm ? createEnricher(llm, timeZone) : undefined, followLinks ? createFollower() : undefined) : undefined,
 });
 
 serve({ fetch: app.fetch, port, hostname: '0.0.0.0' }, (info) => {
-  log(`listening on http://0.0.0.0:${info.port} (mail: ${mailConfig ? `${mailConfig.user} on ${mailConfig.host}${followLinks ? ', following tracking links' : ''}` : 'off'}, live tracking: ${Object.keys(trackers).join(', ') || 'off'}, notifications: ${channels.map((c) => c.key).join(', ') || 'off'}, AI: ${llmProvider ?? 'off'}, MCP: ${mcpToken ? 'on' : 'off'}, time zone: ${timeZone}, language: ${lang})`);
+  log(`listening on http://0.0.0.0:${info.port} (mail: ${mailboxes.length ? `${mailboxes.map((m) => `${m.user} on ${m.host}`).join(', ')}${followLinks ? ', following tracking links' : ''}` : 'off'}, live tracking: ${Object.keys(trackers).join(', ') || 'off'}, notifications: ${channels.map((c) => c.key).join(', ') || 'off'}, AI: ${llmProvider ?? 'off'}, MCP: ${mcpToken ? 'on' : 'off'}, time zone: ${timeZone}, language: ${lang})`);
 });
 
 // Mails and carriers are checked in the background, every few minutes.

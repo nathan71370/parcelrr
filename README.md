@@ -71,8 +71,19 @@ source instead of pulling it, add [`compose.build.yaml`](compose.build.yaml).
 Any IMAP mailbox works. For Gmail: `IMAP_HOST=imap.gmail.com`, your address as `IMAP_USER`, and an
 [app password](https://myaccount.google.com/apppasswords) as `IMAP_PASSWORD` (not your account password).
 
-The first reading goes back `MAIL_LOOKBACK_DAYS` days and fills the list without sending a notification for each old
-parcel. After that, new mails are read every `CHECK_INTERVAL_MINUTES` minutes.
+The first reading of a mailbox goes back `MAIL_LOOKBACK_DAYS` days and fills the list without sending a notification
+for each old parcel; parcels that have already arrived are left out. After that, new mails are read every
+`CHECK_INTERVAL_MINUTES` minutes.
+
+To read several mailboxes, list the others in `IMAP_EXTRA_ACCOUNTS`, a JSON list where each entry gives `user` and
+`password` (and `host`, `port`, `tls`, `mailbox` when they differ from the first mailbox):
+
+```sh
+IMAP_EXTRA_ACCOUNTS='[{"user":"shop@example.com","password":"app-password"}]'
+```
+
+Each mailbox has its own bookmark, and one that cannot be read does not stop the others: its error shows in the
+settings sheet.
 
 ### Configuration
 
@@ -82,6 +93,7 @@ Everything is set through environment variables; [`.env.example`](.env.example) 
 | --- | --- | --- |
 | `IMAP_HOST`, `IMAP_PORT`, `IMAP_USER`, `IMAP_PASSWORD` | The mailbox to read. Mail reading is off while one is empty. | port `993` |
 | `IMAP_MAILBOX` | Folder to read. | `INBOX` |
+| `IMAP_EXTRA_ACCOUNTS` | More mailboxes to read, as a JSON list (see above). | none |
 | `MAIL_LOOKBACK_DAYS` | How far back the first reading goes. | `14` |
 | `MAIL_FOLLOW_LINKS` | `true` follows a mail's "track my order" link when the mail gives no tracking number (redirects only; the shop sees a click). | `false` |
 | `CHECK_INTERVAL_MINUTES` | How often mails and carriers are checked. | `10` |

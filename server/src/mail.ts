@@ -1,5 +1,5 @@
-// Reads the mailbox over IMAP, read-only: nothing is marked as read, moved or deleted, and no mail is stored.
-// A bookmark (the last UID seen) is kept in the settings so each mail is read once.
+// Reads the mailboxes over IMAP, read-only: nothing is marked as read, moved or deleted, and no mail is stored.
+// A bookmark per mailbox (the last UID seen) is kept in the settings so each mail is read once.
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import type { Ctx } from './ctx.ts';
@@ -7,13 +7,67 @@ import { getSetting, setSetting } from './db.ts';
 import { bodyOf, codeIn, extractParcels, looksLikeShipping, trackingAnchors, type Found, type Mail } from './extract.ts';
 import type { Follower } from './follow.ts';
 import { ingestFound } from './parcels.ts';
+import { isFinal, type Status } from './types.ts';
 
 export type MailConfig = {
   host: string; port: number; secure: boolean; user: string; password: string;
   mailbox: string;
   /** how far back the first reading goes */
   lookbackDays: number;
+  /** prefix of this mailbox's bookmark in the settings: `mail` for the first one, `mail:<user>` for the others */
+  key: string;
 };
+
+type Env = Record<string, string | undefined>;
+
+/**
+ * The mailboxes the environment describes: the IMAP_* variables give the first one, IMAP_EXTRA_ACCOUNTS (a JSON
+ * list) the others. An extra mailbox needs `user` and `password`; `host`, `port`, `tls` and `mailbox` default to
+ * the first mailbox's. Entries that cannot be used are reported, never fatal.
+ */
+export function mailConfigs(env: Env): { configs: MailConfig[]; problems: string[] } {
+  const get = (k: string) => env[k]?.trim() || undefined;
+  const portOf = (v: unknown, fallback: number) => { const n = Number(v); return Number.isInteger(n) && n > 0 ? n : fallback; };
+  const secureOf = (v: unknown, port: number) => (v === undefined || v === null || v === '' ? port !== 143 : String(v) !== 'false');
+  const days = Number(get('MAIL_LOOKBACK_DAYS'));
+  const lookbackDays = get('MAIL_LOOKBACK_DAYS') !== undefined && Number.isFinite(days) && days >= 0 ? days : 14;
+  const port = portOf(get('IMAP_PORT'), 993);
+  const main = { host: get('IMAP_HOST'), port, secure: secureOf(get('IMAP_TLS'), port), mailbox: get('IMAP_MAILBOX') ?? 'INBOX' };
+  const configs: MailConfig[] = [];
+  const problems: string[] = [];
+  const user = get('IMAP_USER');
+  const password = get('IMAP_PASSWORD');
+  if (main.host && user && password) configs.push({ host: main.host, port: main.port, secure: main.secure, user, password, mailbox: main.mailbox, lookbackDays, key: 'mail' });
+  const raw = get('IMAP_EXTRA_ACCOUNTS');
+  if (!raw) return { configs, problems };
+  let list: unknown;
+  try { list = JSON.parse(raw); } catch { list = null; }
+  if (!Array.isArray(list)) return { configs, problems: ['IMAP_EXTRA_ACCOUNTS is not a JSON list'] };
+  list.forEach((entry, i) => {
+    const e = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+    const str = (k: string) => (typeof e[k] === 'string' && (e[k] as string).trim() ? (e[k] as string).trim() : undefined);
+    const host = str('host') ?? main.host;
+    const u = str('user');
+    const pw = str('password');
+    if (!host || !u || !pw) { problems.push(`IMAP_EXTRA_ACCOUNTS: entry ${i + 1} needs user and password (and host when IMAP_HOST is empty)`); return; }
+    const key = `mail:${u.toLowerCase()}`;
+    if (configs.some((c) => c.key === key || (c.key === 'mail' && c.user.toLowerCase() === u.toLowerCase() && c.host === host))) { problems.push(`IMAP_EXTRA_ACCOUNTS: entry ${i + 1} repeats a mailbox`); return; }
+    const p = e.port === undefined ? (str('host') ? 993 : main.port) : portOf(e.port, 993);
+    configs.push({ host, port: p, secure: e.tls === undefined && !str('host') ? main.secure : secureOf(e.tls, p), user: u, password: pw, mailbox: str('mailbox') ?? main.mailbox, lookbackDays, key });
+  });
+  return { configs, problems };
+}
+
+/**
+ * After the first reading of a mailbox: parcels it brought that have already arrived are not kept. Replaying two
+ * weeks of mail would otherwise fill the list with parcels that are long since in the owner's hands.
+ */
+export function dropArrived(ctx: Ctx, afterId: number): number {
+  const rows = ctx.db.prepare("SELECT id, status FROM parcels WHERE id > ? AND source = 'mail'").all(afterId) as { id: number; status: Status }[];
+  const gone = rows.filter((r) => isFinal(r.status));
+  for (const r of gone) ctx.db.prepare('DELETE FROM parcels WHERE id = ?').run(r.id);
+  return gone.length;
+}
 
 /** Completes what the rules found in a mail (see llm.ts). */
 export type Enricher = (mail: Mail, found: Found[]) => Promise<Found[]>;
@@ -49,10 +103,11 @@ export async function handleMail(ctx: Ctx, mail: Mail, opts: { silent?: boolean;
   return out;
 }
 
-export function createMailReader(ctx: Ctx, cfg: MailConfig, enrich?: Enricher, follow?: Follower) {
+export function createMailReader(ctx: Ctx, config: MailConfig | MailConfig[], enrich?: Enricher, follow?: Follower) {
+  const configs = Array.isArray(config) ? config : [config];
   let running: Promise<ScanResult> | null = null;
 
-  async function scan(): Promise<ScanResult> {
+  async function scanOne(cfg: MailConfig): Promise<ScanResult> {
     const result: ScanResult = { read: 0, created: 0, updated: 0 };
     const client = new ImapFlow({ host: cfg.host, port: cfg.port, secure: cfg.secure, auth: { user: cfg.user, pass: cfg.password }, logger: false, socketTimeout: 60_000 });
     // imapflow reports a dropped connection as an event: without a listener it would crash the server.
@@ -61,8 +116,9 @@ export function createMailReader(ctx: Ctx, cfg: MailConfig, enrich?: Enricher, f
     try {
       const box = await client.mailboxOpen(cfg.mailbox, { readOnly: true });
       const validity = String(box.uidValidity);
-      const first = getSetting(ctx.db, 'mail:uidvalidity') !== validity;
-      const last = first ? 0 : Number(getSetting(ctx.db, 'mail:lastuid') ?? 0);
+      const first = getSetting(ctx.db, `${cfg.key}:uidvalidity`) !== validity;
+      const last = first ? 0 : Number(getSetting(ctx.db, `${cfg.key}:lastuid`) ?? 0);
+      const before = (ctx.db.prepare('SELECT COALESCE(MAX(id), 0) AS id FROM parcels').get() as { id: number }).id;
       const query = first ? { since: new Date(ctx.now() - cfg.lookbackDays * 86_400_000) } : { uid: `${last + 1}:*` };
       const uids = ((await client.search(query, { uid: true })) || []).filter((u) => u > last).sort((a, b) => a - b).slice(0, MAX_PER_SCAN);
       // Nothing recent on a first reading: start from the end of the mailbox.
@@ -81,34 +137,51 @@ export function createMailReader(ctx: Ctx, cfg: MailConfig, enrich?: Enricher, f
           result.updated += r.updated;
         }
         bookmark = uid;
-        setSetting(ctx.db, 'mail:lastuid', String(bookmark));
-        setSetting(ctx.db, 'mail:uidvalidity', validity);
+        setSetting(ctx.db, `${cfg.key}:lastuid`, String(bookmark));
+        setSetting(ctx.db, `${cfg.key}:uidvalidity`, validity);
       }
-      setSetting(ctx.db, 'mail:uidvalidity', validity);
-      setSetting(ctx.db, 'mail:lastuid', String(bookmark));
+      setSetting(ctx.db, `${cfg.key}:uidvalidity`, validity);
+      setSetting(ctx.db, `${cfg.key}:lastuid`, String(bookmark));
+      if (first && uids.length < MAX_PER_SCAN) {
+        const dropped = dropArrived(ctx, before);
+        result.created -= Math.min(dropped, result.created);
+        ctx.log(`mail: first reading of ${cfg.user}: ${result.read} read, ${result.created} parcel(s) kept, ${dropped} already arrived left out`);
+      }
     } finally {
       await client.logout().catch(() => client.close());
     }
     return result;
   }
 
+  /** Every mailbox in turn; one that fails does not stop the others. */
+  async function scanAll(): Promise<{ result: ScanResult; errors: string[] }> {
+    const result: ScanResult = { read: 0, created: 0, updated: 0 };
+    const errors: string[] = [];
+    for (const cfg of configs) {
+      try {
+        const r = await scanOne(cfg);
+        result.read += r.read;
+        result.created += r.created;
+        result.updated += r.updated;
+      } catch (e) {
+        const message = e instanceof Error ? ((e as { responseText?: string }).responseText ?? e.message) : String(e);
+        errors.push(configs.length > 1 ? `${cfg.user}: ${message}` : message);
+        ctx.log(`mail: reading ${cfg.user} failed: ${message}`);
+      }
+    }
+    return { result, errors };
+  }
+
   return {
-    account: cfg.user,
+    account: configs.map((c) => c.user).join(', '),
     /** Reads the new mails. One scan at a time: a second call joins the one in progress. Never throws. */
     scan(): Promise<ScanResult> {
-      running ??= scan()
-        .then((r) => {
+      running ??= scanAll()
+        .then(({ result: r, errors }) => {
           setSetting(ctx.db, 'mail:lastscan', String(ctx.now()));
-          setSetting(ctx.db, 'mail:lasterror', '');
+          setSetting(ctx.db, 'mail:lasterror', errors.join(' · ').slice(0, 300));
           if (r.created || r.updated) ctx.log(`mail: ${r.read} read, ${r.created} new parcel(s), ${r.updated} updated`);
           return r;
-        })
-        .catch((e) => {
-          const message = e instanceof Error ? ((e as { responseText?: string }).responseText ?? e.message) : String(e);
-          setSetting(ctx.db, 'mail:lastscan', String(ctx.now()));
-          setSetting(ctx.db, 'mail:lasterror', message.slice(0, 300));
-          ctx.log(`mail: reading failed: ${message}`);
-          return { read: 0, created: 0, updated: 0 };
         })
         .finally(() => { running = null; });
       return running;
