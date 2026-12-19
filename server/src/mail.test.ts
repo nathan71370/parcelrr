@@ -57,3 +57,42 @@ test('after a first reading, parcels that have already arrived are left out', as
   assert.deepEqual(left, [['ZZ11111111111', 'delivered'], ['ZZ22222222222', left[1][1]]]);
   assert.equal(r.sent.length, 0);
 });
+
+const RAW = (id: string, number: string, subject = 'Votre commande a été expédiée') =>
+  [`Message-ID: <${id}@laboutique.example>`, 'From: La Boutique <commandes@laboutique.example>', 'To: me@example.com', `Subject: ${subject}`, `Date: ${new Date(T0 - 60_000).toUTCString()}`, 'Content-Type: text/plain; charset=utf-8', '', `Numéro de suivi : ${number}`, ''].join('\r\n');
+const push = (r: ReturnType<typeof rig>, raw: string, token: string | null = 'push-token', mailbox = 'me@example.com') =>
+  r.app.request(`/api/mail?mailbox=${encodeURIComponent(mailbox)}`, { method: 'POST', headers: { 'content-type': 'message/rfc822', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: raw });
+
+test('a pushed mail needs the token, and without a token set the entry is off', async () => {
+  assert.equal((await push(rig(), RAW('a', 'ZZ11111111111'))).status, 503);
+  const r = rig({ mcpToken: 'push-token' });
+  assert.equal((await push(r, RAW('a', 'ZZ11111111111'), null)).status, 401);
+  assert.equal((await push(r, RAW('a', 'ZZ11111111111'), 'wrong')).status, 401);
+  assert.equal((await r.app.request('/api/mail', { method: 'POST', headers: { authorization: 'Bearer push-token' } })).status, 400);
+  assert.equal((await r.get('/api/state')).body.parcels.length, 0);
+});
+
+test('a pushed mail is handled like a mail read over IMAP, and once only', async () => {
+  const r = rig({ mcpToken: 'push-token' });
+  assert.equal((await r.get('/api/state')).body.setup.mail.configured, false);
+  const first = await push(r, RAW('a', 'ZZ11111111111'));
+  assert.deepEqual([first.status, await first.json()], [200, { duplicate: false, created: 1, updated: 0 }]);
+  assert.equal(r.sent.length, 1);
+  // The same mail again (a retry, or the same message in another mailbox) creates and announces nothing.
+  assert.deepEqual(await (await push(r, RAW('a', 'ZZ11111111111'), 'push-token', 'shop@example.com')).json(), { duplicate: true, created: 0, updated: 0 });
+  assert.equal(r.sent.length, 1);
+  // Another mail about the same parcel updates it; a mail about nothing is accepted and changes nothing.
+  assert.deepEqual(await (await push(r, RAW('b', 'ZZ11111111111', 'Votre colis a été livré'))).json(), { duplicate: false, created: 0, updated: 1 });
+  assert.deepEqual(await (await push(r, RAW('c', '', 'Bonjour'))).json(), { duplicate: false, created: 0, updated: 0 });
+  const state = (await r.get('/api/state')).body;
+  assert.deepEqual(state.parcels.map((p: { number: string; status: string }) => [p.number, p.status]), [['ZZ11111111111', 'delivered']]);
+  // The settings show the mailboxes the mails come from, though Parcelrr reads none itself.
+  assert.deepEqual([state.setup.mail.configured, state.setup.mail.account, state.setup.mail.lastScanAt, state.setup.mail.lastError], [true, 'me@example.com, shop@example.com', T0, null]);
+});
+
+test('an old pushed mail fills the list without a notification', async () => {
+  const r = rig({ mcpToken: 'push-token' });
+  r.advance(3 * 86_400_000);
+  assert.equal((await (await push(r, RAW('old', 'ZZ44444444444'))).json()).created, 1);
+  assert.equal(r.sent.length, 0);
+});

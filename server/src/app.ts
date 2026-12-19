@@ -5,8 +5,9 @@ import { CARRIERS, type Trackers } from './carriers/index.ts';
 import type { Ctx } from './ctx.ts';
 import { dayIn, DEFAULT_TIME_ZONE } from './dates.ts';
 import { getSetting, setSetting } from './db.ts';
-import type { MailReader } from './mail.ts';
-import { handleMcpRequest } from './mcp.ts';
+import { createMailIntake, type Enricher, type MailReader } from './mail.ts';
+import type { Follower } from './follow.ts';
+import { handleMcpRequest, tokenMatches } from './mcp.ts';
 import { MESSAGES, messagesFor } from './messages.ts';
 import { sendAll, type Channel } from './notify.ts';
 import { allParcels, notifyPrefs, registerParcels } from './parcels.ts';
@@ -25,8 +26,11 @@ export interface AppOptions {
   channels?: Channel[];
   /** builds the mail reader once the context exists; absent = no mailbox */
   mail?: (ctx: Ctx) => MailReader;
+  /** what a mail goes through besides the rules, for the mails pushed to POST /api/mail */
+  enrich?: Enricher;
+  follow?: Follower;
   llm?: boolean;
-  /** token of the MCP server (`Authorization: Bearer …`); without it, /mcp answers 503 */
+  /** token of the MCP server and of POST /api/mail (`Authorization: Bearer …`); without it, both answer 503 */
   mcpToken?: string;
   /** delivered parcels are archived after this many days */
   keepDays?: number;
@@ -58,6 +62,7 @@ export function createApp(opts: AppOptions) {
     trackers: opts.trackers ?? {}, channels: opts.channels ?? [], log: opts.log ?? (() => {}),
   };
   const mail = opts.mail?.(ctx);
+  const intake = createMailIntake(ctx, opts.enrich, opts.follow);
   const keepDays = opts.keepDays ?? 14;
 
   /** One full round: new mails, then the carriers, then tidying. One at a time. */
@@ -71,8 +76,15 @@ export function createApp(opts: AppOptions) {
     return round;
   };
 
+  /** Mail is "on" when Parcelrr reads a mailbox itself, or when another program has been pushing mails lately. */
+  const mailSetup = (): Setup['mail'] => {
+    const read = mail ? mail.account.split(', ') : [];
+    const names = [...read, ...intake.mailboxes().filter((m) => !read.some((r) => r.toLowerCase() === m.toLowerCase()))];
+    const last = Math.max(mail ? Number(getSetting(db, 'mail:lastscan')) || 0 : 0, names.length > read.length ? intake.lastAt() ?? 0 : 0);
+    return { configured: names.length > 0, account: names.join(', ') || null, lastScanAt: last || null, lastError: mail ? getSetting(db, 'mail:lasterror') || null : null };
+  };
   const setup = (): Setup => ({
-    mail: { configured: !!mail, account: mail?.account ?? null, lastScanAt: Number(getSetting(db, 'mail:lastscan')) || null, lastError: getSetting(db, 'mail:lasterror') || null },
+    mail: mailSetup(),
     carriers: CARRIERS.map((c) => ({ key: c.key, name: c.name, live: !!c.tracker && !!ctx.trackers[c.tracker], liveCapable: !!c.tracker })),
     channels: ctx.channels.map((c) => c.key),
     llm: !!opts.llm,
@@ -109,6 +121,21 @@ export function createApp(opts: AppOptions) {
     const failed = await sendAll(ctx.channels, { kind: 'test', title: n.testTitle, message: n.testBody, url: null });
     if (failed.length) return c.json({ error: 'failed', message: m.notifyFailed(failed.map((f) => `${f.channel} (${f.error})`).join(', ')) }, 502);
     return c.json({ ok: true, channels: ctx.channels.map((ch) => ch.key) });
+  });
+  // A mail pushed by a program that already reads the mailbox: the raw message (RFC 822) as the body, and the
+  // mailbox it comes from in `?mailbox=`. Protected by the MCP token; the same mail sent twice counts once.
+  app.post('/api/mail', async (c) => {
+    const expected = opts.mcpToken?.trim();
+    if (!expected) return c.json({ error: 'off', message: 'Mail push is off: set MCP_TOKEN.' }, 503);
+    if (!tokenMatches(c.req.header('authorization') ?? null, expected)) return c.json({ error: 'unauthorized', message: 'Missing or invalid token.' }, 401, { 'www-authenticate': 'Bearer realm="parcelrr"' });
+    const source = Buffer.from(await c.req.arrayBuffer());
+    if (!source.length) return c.json({ error: 'empty', message: 'The body must be the raw mail.' }, 400);
+    try {
+      return c.json(await intake.receive(source, c.req.query('mailbox')));
+    } catch (e) {
+      ctx.log(`mail: a pushed mail could not be handled: ${e instanceof Error ? e.message : e}`);
+      return c.json({ error: 'failed', message: 'The mail could not be handled; send it again later.' }, 500);
+    }
   });
   registerParcels(app, ctx);
   app.all('/api/*', (c) => c.json({ error: 'not_found', message: messagesFor(c).notFound }, 404));

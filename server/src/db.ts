@@ -42,6 +42,8 @@ export function openDb(path: string): DatabaseSync {
     CREATE INDEX IF NOT EXISTS events_parcel ON events(parcel_id, at);
     -- Shared settings (notification choices) and the mail reader's bookmark.
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    -- Mails already handled (their Message-ID, never their content): a mail that comes twice counts once.
+    CREATE TABLE IF NOT EXISTS mails_seen (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
   `);
   // Columns added after the first release.
   const columns = (db.prepare('PRAGMA table_info(parcels)').all() as { name: string }[]).map((c) => c.name);

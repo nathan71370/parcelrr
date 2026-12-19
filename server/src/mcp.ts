@@ -139,7 +139,7 @@ export function createMcpServer(ctx: Ctx, refresh?: () => Promise<unknown>): Mcp
   return server;
 }
 
-function tokenMatches(header: string | null, expected: string): boolean {
+export function tokenMatches(header: string | null, expected: string): boolean {
   const match = header?.match(/^Bearer\s+(.+)$/i);
   if (!match) return false;
   const given = Buffer.from(match[1].trim());

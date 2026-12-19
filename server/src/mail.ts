@@ -1,5 +1,9 @@
-// Reads the mailboxes over IMAP, read-only: nothing is marked as read, moved or deleted, and no mail is stored.
-// A bookmark per mailbox (the last UID seen) is kept in the settings so each mail is read once.
+// Mails come in two ways, and both go through the same handling:
+// - Parcelrr reads the mailboxes itself over IMAP, read-only: nothing is marked as read, moved or deleted, and no
+//   mail is stored. A bookmark per mailbox (the last UID seen) is kept in the settings so each mail is read once.
+// - another program that already reads the mailbox pushes each mail here (POST /api/mail, see createMailIntake).
+// Either way a mail is handled once: its Message-ID is remembered.
+import { createHash } from 'node:crypto';
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import type { Ctx } from './ctx.ts';
@@ -81,6 +85,24 @@ const MAX_PER_SCAN = 500;
 /** News older than this is no longer worth a notification. */
 const STALE_MS = 24 * 3_600_000;
 
+/** How long a handled mail is remembered. */
+const SEEN_KEEP_MS = 180 * 86_400_000;
+
+/** A raw mail (RFC 822) as the rules read it, with what identifies it: its Message-ID, or failing that a digest. */
+export async function mailOf(source: Buffer, fallbackDate: number): Promise<{ mail: Mail; id: string }> {
+  const parsed = await simpleParser(source, { skipImageLinks: true, skipTextToHtml: true, skipTextLinks: true });
+  const sender = parsed.from?.value[0];
+  const mail: Mail = { from: { name: sender?.name ?? '', address: sender?.address ?? '' }, subject: parsed.subject ?? '', text: parsed.text ?? '', html: typeof parsed.html === 'string' ? parsed.html : '', date: parsed.date?.getTime() ?? fallbackDate };
+  const id = parsed.messageId?.trim() || `sha256:${createHash('sha256').update(source).digest('hex')}`;
+  return { mail, id: id.slice(0, 500) };
+}
+
+const seen = (ctx: Ctx, id: string): boolean => !!ctx.db.prepare('SELECT 1 FROM mails_seen WHERE id = ?').get(id);
+function markSeen(ctx: Ctx, id: string): void {
+  ctx.db.prepare('INSERT OR IGNORE INTO mails_seen (id, at) VALUES (?, ?)').run(id, ctx.now());
+  ctx.db.prepare('DELETE FROM mails_seen WHERE at < ?').run(ctx.now() - SEEN_KEEP_MS);
+}
+
 /** Handles one mail, whatever brought it. */
 export async function handleMail(ctx: Ctx, mail: Mail, opts: { silent?: boolean; enrich?: Enricher; follow?: Follower } = {}): Promise<{ created: number; updated: number }> {
   let found = extractParcels(mail, ctx.timeZone);
@@ -126,15 +148,16 @@ export function createMailReader(ctx: Ctx, config: MailConfig | MailConfig[], en
       for (const uid of uids) {
         const msg = await client.fetchOne(String(uid), { source: { start: 0, maxLength: MAX_BYTES }, internalDate: true }, { uid: true });
         if (msg && msg.source) {
-          const parsed = await simpleParser(msg.source, { skipImageLinks: true, skipTextToHtml: true, skipTextLinks: true });
-          const sender = parsed.from?.value[0];
-          const date = parsed.date?.getTime() ?? (msg.internalDate instanceof Date ? msg.internalDate.getTime() : ctx.now());
-          const mail: Mail = { from: { name: sender?.name ?? '', address: sender?.address ?? '' }, subject: parsed.subject ?? '', text: parsed.text ?? '', html: typeof parsed.html === 'string' ? parsed.html : '', date };
-          // Old mail (a first reading replays weeks of it) fills the list without ringing for each parcel.
-          const r = await handleMail(ctx, mail, { silent: first || date < ctx.now() - STALE_MS, enrich, follow });
-          result.read++;
-          result.created += r.created;
-          result.updated += r.updated;
+          const { mail, id } = await mailOf(msg.source, msg.internalDate instanceof Date ? msg.internalDate.getTime() : ctx.now());
+          // A mail already handled (pushed, or copied into another mailbox) is not handled again.
+          if (!seen(ctx, id)) {
+            // Old mail (a first reading replays weeks of it) fills the list without ringing for each parcel.
+            const r = await handleMail(ctx, mail, { silent: first || mail.date < ctx.now() - STALE_MS, enrich, follow });
+            markSeen(ctx, id);
+            result.read++;
+            result.created += r.created;
+            result.updated += r.updated;
+          }
         }
         bookmark = uid;
         setSetting(ctx.db, `${cfg.key}:lastuid`, String(bookmark));
@@ -189,3 +212,47 @@ export function createMailReader(ctx: Ctx, config: MailConfig | MailConfig[], en
   };
 }
 export type MailReader = ReturnType<typeof createMailReader>;
+
+export type Received = { duplicate: boolean; created: number; updated: number };
+
+/**
+ * Takes mails pushed by another program (POST /api/mail): the same handling as a mail read over IMAP, once per
+ * Message-ID. Nothing of the mail is stored. Mails are handled one after the other.
+ */
+export function createMailIntake(ctx: Ctx, enrich?: Enricher, follow?: Follower) {
+  let queue: Promise<unknown> = Promise.resolve();
+  const pushed = (): Record<string, number> => {
+    try {
+      const v = JSON.parse(getSetting(ctx.db, 'mail:pushed') ?? '{}');
+      return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+    } catch {
+      return {};
+    }
+  };
+  async function take(source: Buffer, mailbox: string | undefined): Promise<Received> {
+    const { mail, id } = await mailOf(source.subarray(0, MAX_BYTES), ctx.now());
+    const name = mailbox?.trim().slice(0, 200);
+    if (name) setSetting(ctx.db, 'mail:pushed', JSON.stringify({ ...pushed(), [name]: ctx.now() }));
+    setSetting(ctx.db, 'mail:lastpush', String(ctx.now()));
+    if (seen(ctx, id)) return { duplicate: true, created: 0, updated: 0 };
+    const r = await handleMail(ctx, mail, { silent: mail.date < ctx.now() - STALE_MS, enrich, follow });
+    markSeen(ctx, id);
+    if (r.created || r.updated) ctx.log(`mail: 1 received${name ? ` from ${name}` : ''}, ${r.created} new parcel(s), ${r.updated} updated`);
+    return { duplicate: false, ...r };
+  }
+  return {
+    /** Never handles two mails at once; a failure is thrown to the caller, who sends the mail again later. */
+    receive(source: Buffer, mailbox?: string): Promise<Received> {
+      const next = queue.then(() => take(source, mailbox));
+      queue = next.catch(() => {});
+      return next;
+    },
+    /** The mailboxes mails were pushed from in the last 30 days, most recent first. */
+    mailboxes(): string[] {
+      const limit = ctx.now() - 30 * 86_400_000;
+      return Object.entries(pushed()).filter(([, at]) => at > limit).sort((a, b) => b[1] - a[1]).map(([name]) => name);
+    },
+    lastAt: (): number | null => Number(getSetting(ctx.db, 'mail:lastpush')) || null,
+  };
+}
+export type MailIntake = ReturnType<typeof createMailIntake>;

@@ -85,6 +85,22 @@ IMAP_EXTRA_ACCOUNTS='[{"user":"shop@example.com","password":"app-password"}]'
 Each mailbox has its own bookmark, and one that cannot be read does not stop the others: its error shows in the
 settings sheet.
 
+### Mails pushed by another program
+
+If something of yours already reads the mailbox (a sorting script, a mail agent), Parcelrr does not have to open it a
+second time: leave the `IMAP_*` variables empty, set `MCP_TOKEN`, and have that program send each new mail as it is.
+
+```sh
+curl -X POST "https://your-host/api/mail?mailbox=me@example.com" \
+  -H "Authorization: Bearer $MCP_TOKEN" -H "Content-Type: message/rfc822" --data-binary @mail.eml
+```
+
+The body is the raw message (RFC 822; only the first 1.5 MB is read), `mailbox` says where it comes from and is only
+shown in the settings sheet. Send every mail, not only the ones that look like a shipment: Parcelrr decides, with the
+same rules, link following, AI reading and notifications as for a mailbox it reads itself. A mail is handled once,
+by its `Message-ID`, so sending one again after a failure is safe; nothing of the mail is stored. The answer is
+`{duplicate, created, updated}`. Both ways can be used together.
+
 ### Configuration
 
 Everything is set through environment variables; [`.env.example`](.env.example) explains each one.
@@ -105,7 +121,7 @@ Everything is set through environment variables; [`.env.example`](.env.example) 
 | `APPRISE_URL` | Notifications through an [Apprise API](https://github.com/caronc/apprise-api) server (its `/notify/…` address). | off |
 | `WEBHOOK_URL`, `WEBHOOK_AUTHORIZATION` | A JSON `POST` `{event, title, message, url, parcel}` to any address. | off |
 | `LLM_API_KEY`, `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_MODEL` | AI reading of unclear mails: an Anthropic key, or any OpenAI-compatible service. The text of shipping mails is then sent to that service. | off |
-| `MCP_TOKEN` | Switches on the MCP server on `/mcp`. | off |
+| `MCP_TOKEN` | Switches on the MCP server on `/mcp` and the mail push on `POST /api/mail`, both protected by this token. | off |
 | `PARCELRR_TZ` | Time zone that decides what "today" is. | `Europe/Paris` |
 | `PARCELRR_LANG` | Language of notifications, `en` or `fr`. | `en` |
 
@@ -119,6 +135,7 @@ No token, like the rest of the app: the network is the protection.
 - `GET /api/parcels`, `GET /api/parcels?number=…`, `GET /api/parcels/:id` (with its history).
 - `POST /api/parcels` `{number | url, carrier?, title?, expectedDate?}`, `PATCH` and `DELETE /api/parcels/:id`.
 - `POST /api/refresh`: read the mailbox and ask the carriers now.
+- `POST /api/mail`: the one entry that needs the token, see [Mails pushed by another program](#mails-pushed-by-another-program).
 
 ### MCP server
 
