@@ -35,6 +35,8 @@ export interface AppOptions {
   /** delivered parcels are archived after this many days */
   keepDays?: number;
   log?: (message: string) => void;
+  /** phrases of MAIL_IGNORE_TEXT, already folded: a mail that holds one is left alone, and so are its follow-ups */
+  ignoreText?: string[];
 }
 
 /**
@@ -59,7 +61,7 @@ export function createApp(opts: AppOptions) {
   const timeZone = opts.timeZone ?? DEFAULT_TIME_ZONE;
   const ctx: Ctx = {
     db, now, timeZone, today: () => dayIn(now(), timeZone), lang: opts.lang ?? 'en',
-    trackers: opts.trackers ?? {}, channels: opts.channels ?? [], log: opts.log ?? (() => {}),
+    trackers: opts.trackers ?? {}, channels: opts.channels ?? [], log: opts.log ?? (() => {}), ignoreText: opts.ignoreText ?? [],
   };
   const mail = opts.mail?.(ctx);
   const intake = createMailIntake(ctx, opts.enrich, opts.follow);

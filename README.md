@@ -85,6 +85,20 @@ IMAP_EXTRA_ACCOUNTS='[{"user":"shop@example.com","password":"app-password"}]'
 Each mailbox has its own bookmark, and one that cannot be read does not stop the others: its error shows in the
 settings sheet.
 
+### Orders that are not for you
+
+Orders placed with your account for someone else (a gift sent to your parents, say) would fill the list with parcels
+you will never receive. Give `MAIL_IGNORE_TEXT` what their delivery address shows, phrases separated by `;`:
+
+```sh
+MAIL_IGNORE_TEXT=Springfield;Jane Doe;75000 Paris
+```
+
+A mail whose subject or text holds one of the phrases is left alone. Case, accents and hyphens do not matter, and a
+phrase only matches whole words. The order and tracking numbers of such a mail are remembered (not its content), so
+the carrier's later mails about the same order are left alone as well, and a parcel that already exists for it is
+no longer updated. Each mail left alone is one line in the log, without its content.
+
 ### Mails pushed by another program
 
 If something of yours already reads the mailbox (a sorting script, a mail agent), Parcelrr does not have to open it a
@@ -111,6 +125,7 @@ Everything is set through environment variables; [`.env.example`](.env.example) 
 | `IMAP_MAILBOX` | Folder to read. | `INBOX` |
 | `IMAP_EXTRA_ACCOUNTS` | More mailboxes to read, as a JSON list (see above). | none |
 | `MAIL_LOOKBACK_DAYS` | How far back the first reading goes. | `14` |
+| `MAIL_IGNORE_TEXT` | Phrases separated by `;`. A mail that holds one creates no parcel (see below). | none |
 | `MAIL_FOLLOW_LINKS` | `true` follows a mail's "track my order" link when the mail gives no tracking number (redirects only; the shop sees a click). | `false` |
 | `CHECK_INTERVAL_MINUTES` | How often mails and carriers are checked. | `10` |
 | `DELIVERED_KEEP_DAYS` | Delivered parcels are archived after this long. | `14` |

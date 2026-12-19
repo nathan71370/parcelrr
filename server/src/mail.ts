@@ -10,6 +10,7 @@ import type { Ctx } from './ctx.ts';
 import { getSetting, setSetting } from './db.ts';
 import { bodyOf, codeIn, extractParcels, looksLikeShipping, trackingAnchors, type Found, type Mail } from './extract.ts';
 import type { Follower } from './follow.ts';
+import { isIgnored, matchesIgnore, orderRefsIn, rememberIgnored } from './ignore.ts';
 import { ingestFound } from './parcels.ts';
 import { isFinal, type Status } from './types.ts';
 
@@ -106,6 +107,15 @@ function markSeen(ctx: Ctx, id: string): void {
 /** Handles one mail, whatever brought it. */
 export async function handleMail(ctx: Ctx, mail: Mail, opts: { silent?: boolean; enrich?: Enricher; follow?: Follower } = {}): Promise<{ created: number; updated: number }> {
   let found = extractParcels(mail, ctx.timeZone);
+  // A mail to leave alone: it holds a phrase of MAIL_IGNORE_TEXT, or it follows up on a mail that did.
+  const orders = orderRefsIn(mail);
+  const leaveAlone = (why: string): { created: number; updated: number } => {
+    rememberIgnored(ctx, [...orders, ...found.map((f) => f.number)]);
+    ctx.log(`mail: 1 left alone (${why})`);
+    return { created: 0, updated: 0 };
+  };
+  if (matchesIgnore(mail, ctx.ignoreText ?? [])) return leaveAlone('it holds a phrase of MAIL_IGNORE_TEXT');
+  if (isIgnored(ctx, [...orders, ...found.map((f) => f.number)])) return leaveAlone('it follows up on an ignored order');
   // Nothing written in the mail itself: the number may be behind its "track my order" link.
   if (!found.length && opts.follow && looksLikeShipping(mail)) {
     const anchors = trackingAnchors(mail);
@@ -118,6 +128,8 @@ export async function handleMail(ctx: Ctx, mail: Mail, opts: { silent?: boolean;
       ctx.log(`LLM reading failed, keeping what the rules found: ${e instanceof Error ? e.message : e}`);
     }
   }
+  // Numbers found behind a link or by the LLM may belong to an ignored order too.
+  if (isIgnored(ctx, found.map((f) => f.number))) return leaveAlone('it follows up on an ignored order');
   const out = { created: 0, updated: 0 };
   // A parcel the rules did not find themselves (LLM) still gets the code its mail gives.
   if (found.length === 1 && !found[0].code && found[0].status !== 'delivered') found[0] = { ...found[0], code: codeIn(bodyOf(mail)) };

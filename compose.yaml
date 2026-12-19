@@ -46,6 +46,7 @@ services:
       LLM_MODEL: "${LLM_MODEL:-}"
       # MCP server on /mcp for an AI assistant, optional: off while the token is empty.
       MCP_TOKEN: "${MCP_TOKEN:-}"
+      MAIL_IGNORE_TEXT: "${MAIL_IGNORE_TEXT:-}"
     volumes:
       - parcelrr-data:/data
 

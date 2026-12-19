@@ -17,4 +17,6 @@ export type Ctx = {
   /** notification channels that are switched on */
   channels: Channel[];
   log: (message: string) => void;
+  /** phrases of MAIL_IGNORE_TEXT, folded (see ignore.ts); a mail that holds one is left alone */
+  ignoreText?: string[];
 };
