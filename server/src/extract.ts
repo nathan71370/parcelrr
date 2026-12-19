@@ -138,10 +138,10 @@ export function expectedDateIn(text: string, sent: string): string | null {
 
 const STATUS_WORDS: [Status, RegExp][] = [
   ['delivered', /(?:a|ont) (?:bien )?[ée]t[ée] (?:livr|distribu|d[ée]pos[ée]e?s? dans|remis(?:e|es)? (?:en main|au destinataire|(?:à|a) (?:son|votre) destinataire|contre signature))|(?:colis|commande) (?:est |a [ée]t[ée] )?livr[ée]|^\s*livr[ée] ?!|\bdelivered ?!|est arriv[ée]|(?:has|have|was|were) (?:been )?delivered|\bdelivered:|\blivr[ée]e? ?:/i],
-  ['pickup', /disponible (?:en|dans|au|à|chez)|(?<!\bde (?:votre|vos|la|ma|mon) )(?:colis|commande)[^\n.!?]{0,40} est disponible|vous attend|pr[êe]te? (?:à|a) [êe]tre retir|(?:à|a) retirer|ready (?:for|to) (?:pick ?up|collect)|available for (?:pick ?up|collection)|awaiting collection|waiting for you/i],
+  ['pickup', /pr[êe]te?s? pour (?:le |un )?retrait|disponible (?:en|dans|au|à|chez)|(?<!\bde (?:votre|vos|la|ma|mon) )(?:colis|commande)[^\n.!?]{0,40} est disponible|vous attend|pr[êe]te? (?:à|a) [êe]tre retir|(?:à|a) retirer|ready (?:for|to) (?:pick ?up|collect)|available for (?:pick ?up|collection)|awaiting collection|waiting for you/i],
   ['problem', /n[’']a pas pu [êe]tre (?:livr|remis|distribu)|[ée]chec de (?:la )?livraison|tentative de livraison|retourn[ée] (?:à|a) l[’']exp[ée]diteur|could not be delivered|delivery (?:attempt )?failed|unable to deliver|returned to (?:the )?sender/i],
   ['out_for_delivery', /en cours de livraison|en livraison|livr[ée]e?s? (?:aujourd[’']hui|ce jour)|arrive(?:ra)? aujourd[’']hui|pr[ée]vue? (?:pour )?aujourd[’']hui|(?:delivery|delivered) (?:is )?today|out for delivery|arriving today|delivered today|with (?:the|your) (?:courier|driver)/i],
-  ['in_transit', /exp[ée]di[ée]|a [ée]t[ée] envoy|en route|en chemin|en cours d[’']acheminement|pris en charge|remis au transporteur|a quitt[ée]|\bshipped\b|on its way|on the way|dispatched|in transit|has left/i],
+  ['in_transit', /exp[ée]di[ée]|a [ée]t[ée] envoy|en route|en chemin|en cours d[’']acheminement|\ben transit\b|pris en charge|remis au transporteur|a quitt[ée]|\bshipped\b|on its way|on the way|dispatched|in transit|has left/i],
 ];
 /**
  * The status to keep between the mail's description block and its words. The block is the surer of the two, but it
@@ -167,7 +167,7 @@ export function withoutSteps(body: string): string {
 /** What a mail says about its parcel. The subject speaks louder than the body. */
 export function statusIn(subject: string, body: string): Status | null {
   // "Commandé : « … »" (Amazon): an order just placed, whatever its small print says about shipping.
-  if (/^\s*(?:command[ée]e?|ordered) ?:/i.test(subject)) return 'info_received';
+  if (/^\s*(?:command[ée]e?|ordered)\s*:/i.test(subject)) return 'info_received';
   for (const text of [subject, withoutSteps(body).slice(0, 1500)]) {
     for (const [status, re] of STATUS_WORDS) if (re.test(text)) return status;
   }
@@ -201,6 +201,27 @@ export function merchantOf(from: Mail['from']): string | null {
   if (clean.length >= 2) return clean.slice(0, 60);
   const site = domain.split('.').slice(-2, -1)[0] ?? '';
   return site.length >= 2 && !/^(gmail|outlook|hotmail|yahoo|orange|free|icloud|proton|protonmail|laposte|sfr|wanadoo)$/.test(site) ? site[0].toUpperCase() + site.slice(1) : null;
+}
+
+// A carrier's mail names the shop in passing: "Votre colis Maboutique est en transit", "expédié par MABOUTIQUE",
+// "de la part de Maboutique", "from MABOUTIQUE has been delivered". The name starts with a capital or a digit.
+const SHOP = "([A-Z0-9][\\p{L}0-9.&'’\\-]*(?: [\\p{L}0-9.&'’\\-]+){0,3}?)";
+const SHOP_PATTERNS: RegExp[] = [
+  new RegExp(`[Vv]otre (?:colis|commande|envoi)\\s+${SHOP}\\s+(?:est|a [ée]t[ée]|sera|arrive)(?!\\p{L})`, 'u'),
+  new RegExp(`[Ee]xp[ée]di[ée]e?s?\\s+par\\s+${SHOP}(?=\\s*(?:[.,;:!\\n]|$|\\s(?:est|a [ée]t[ée]|sera|le|du)(?!\\p{L})))`, 'u'),
+  new RegExp(`[Dd]e la part de\\s+${SHOP}(?=\\s*(?:[.,;:!\\n]|$|\\s(?:est|a [ée]t[ée]|sera|le|du)(?!\\p{L})))`, 'u'),
+  new RegExp(`\\bfrom\\s+${SHOP}\\s+(?:has|is|was|will)\\b`, 'u'),
+  /\bde\s+([A-Z][A-Z0-9.&'’\-]+(?: [A-Z0-9.&'’\-]+){0,3})\s+a [ée]t[ée] (?:livr|exp[ée]di|pris|remis)/u,
+];
+const NOT_A_SHOP = /^(?:n[°ºo]|num[ée]ro|suivi|colis|commande|envoi|votre|notre|la|le|les|un|une|il|elle|qui|est|bien|tracking|order|parcel|your|our|the)\b/i;
+/** The shop a carrier's mail names, if it names one. */
+export function shopIn(text: string): string | null {
+  for (const re of SHOP_PATTERNS) {
+    const name = text.match(re)?.[1]?.trim().replace(/[.&'’\-]+$/, '');
+    // A run of digits is a parcel number, not a name.
+    if (name && name.length >= 2 && !NOT_A_SHOP.test(name) && (name.match(/\d/g)?.length ?? 0) < 5) return name.slice(0, 60);
+  }
+  return null;
 }
 
 // Carriers and shops describe the parcel for mail apps in a schema.org block (ParcelDelivery): the surest source.
@@ -279,7 +300,8 @@ export function extractParcels(mail: Mail, timeZone = 'UTC', moreLinks: string[]
   if (!found.size) return [];
   const status = statusIn(mail.subject, body);
   const expectedDate = status === 'delivered' ? null : expectedDateIn(`${mail.subject}\n${body}`, dayIn(mail.date, timeZone));
-  const merchant = merchantOf(mail.from);
+  // A shop names itself by its sender; a carrier's mail may name the shop in its words.
+  const merchant = merchantOf(mail.from) ?? merchantNamed(shopIn(`${mail.subject}\n${withoutSteps(body).slice(0, 2000)}`));
   // A code belongs to one parcel: with several in the mail there is no telling which.
   const code = found.size === 1 && status !== 'delivered' ? codeIn(htmlToText(mail.html) || body) : null;
   return [...found].slice(0, MAX_PER_MAIL).map(([number, f]) => ({ number, carrier: f.carrier, url: f.url, merchant: f.carrier === 'amazon' ? 'Amazon' : (merchantNamed(described.get(number)?.merchant) ?? merchant),

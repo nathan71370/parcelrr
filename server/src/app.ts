@@ -1,3 +1,4 @@
+import type { LlmWhen } from './decide.ts';
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { serveStatic } from '@hono/node-server/serve-static';
 import type { DatabaseSync } from 'node:sqlite';
@@ -37,6 +38,8 @@ export interface AppOptions {
   log?: (message: string) => void;
   /** phrases of MAIL_IGNORE_TEXT, already folded: a mail that holds one is left alone, and so are its follow-ups */
   ignoreText?: string[];
+  /** LLM_WHEN: `needed` (default) asks the LLM only about mails the rules cannot settle, `always` about every shipping mail */
+  llmWhen?: LlmWhen;
 }
 
 /**
@@ -61,7 +64,7 @@ export function createApp(opts: AppOptions) {
   const timeZone = opts.timeZone ?? DEFAULT_TIME_ZONE;
   const ctx: Ctx = {
     db, now, timeZone, today: () => dayIn(now(), timeZone), lang: opts.lang ?? 'en',
-    trackers: opts.trackers ?? {}, channels: opts.channels ?? [], log: opts.log ?? (() => {}), ignoreText: opts.ignoreText ?? [],
+    trackers: opts.trackers ?? {}, channels: opts.channels ?? [], log: opts.log ?? (() => {}), ignoreText: opts.ignoreText ?? [], llmWhen: opts.llmWhen ?? 'needed',
   };
   const mail = opts.mail?.(ctx);
   const intake = createMailIntake(ctx, opts.enrich, opts.follow);

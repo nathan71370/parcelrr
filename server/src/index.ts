@@ -7,6 +7,7 @@ import { createGlsTracker } from './carriers/gls.ts';
 import { createLaPosteTracker } from './carriers/laposte.ts';
 import { dayIn, DEFAULT_TIME_ZONE } from './dates.ts';
 import { openDb } from './db.ts';
+import { llmWhenOf } from './decide.ts';
 import { createAnthropicClient, createEnricher, createOpenAiClient, providerOf } from './llm.ts';
 import { createFollower } from './follow.ts';
 import { ignorePhrases } from './ignore.ts';
@@ -66,18 +67,19 @@ const { configs: mailboxes, problems: mailProblems } = mailConfigs(process.env);
 for (const problem of mailProblems) log(`mail: ${problem}`);
 
 const ignoreText = ignorePhrases(env('MAIL_IGNORE_TEXT'));
+const llmWhen = llmWhenOf(env('LLM_WHEN'));
 const db = openDb(join(dataDir, 'parcelrr.db'));
 const mcpToken = env('MCP_TOKEN');
 const enrich = llm ? createEnricher(llm, timeZone) : undefined;
 const follow = followLinks ? createFollower() : undefined;
 const { app, refresh } = createApp({
-  db, staticDir, timeZone, lang, trackers, channels, llm: !!llm, mcpToken, log, enrich, follow, ignoreText,
+  db, staticDir, timeZone, lang, trackers, channels, llm: !!llm, mcpToken, log, enrich, follow, ignoreText, llmWhen,
   keepDays: num('DELIVERED_KEEP_DAYS', 14, 1),
   mail: mailboxes.length ? (ctx) => createMailReader(ctx, mailboxes, enrich, follow) : undefined,
 });
 
 serve({ fetch: app.fetch, port, hostname: '0.0.0.0' }, (info) => {
-  log(`listening on http://0.0.0.0:${info.port} (mail: ${mailboxes.length ? mailboxes.map((m) => `${m.user} on ${m.host}`).join(', ') : mcpToken ? 'no mailbox read, mails are pushed to /api/mail' : 'off'}${followLinks ? ', following tracking links' : ''}${ignoreText.length ? `, ${ignoreText.length} phrase(s) to ignore` : ''}, live tracking: ${Object.keys(trackers).join(', ') || 'off'}, notifications: ${channels.map((c) => c.key).join(', ') || 'off'}, AI: ${llmProvider ?? 'off'}, MCP: ${mcpToken ? 'on' : 'off'}, time zone: ${timeZone}, language: ${lang})`);
+  log(`listening on http://0.0.0.0:${info.port} (mail: ${mailboxes.length ? mailboxes.map((m) => `${m.user} on ${m.host}`).join(', ') : mcpToken ? 'no mailbox read, mails are pushed to /api/mail' : 'off'}${followLinks ? ', following tracking links' : ''}${ignoreText.length ? `, ${ignoreText.length} phrase(s) to ignore` : ''}, live tracking: ${Object.keys(trackers).join(', ') || 'off'}, notifications: ${channels.map((c) => c.key).join(', ') || 'off'}, AI: ${llmProvider ? `${llmProvider}, ${llmWhen === 'always' ? 'on every shipping mail' : 'only when the rules cannot settle a mail'}` : 'off'}, MCP: ${mcpToken ? 'on' : 'off'}, time zone: ${timeZone}, language: ${lang})`);
 });
 
 // Mails and carriers are checked in the background, every few minutes.

@@ -11,7 +11,9 @@ import { getSetting, setSetting } from './db.ts';
 import { bodyOf, codeIn, extractParcels, looksLikeShipping, trackingAnchors, type Found, type Mail } from './extract.ts';
 import type { Follower } from './follow.ts';
 import { isIgnored, matchesIgnore, orderRefsIn, rememberIgnored } from './ignore.ts';
-import { ingestFound } from './parcels.ts';
+import { ingestFound, parcelByNumber } from './parcels.ts';
+import { carrierOf, trackerFor } from './carriers/index.ts';
+import { llmNeeded } from './decide.ts';
 import { isFinal, type Status } from './types.ts';
 
 export type MailConfig = {
@@ -121,12 +123,19 @@ export async function handleMail(ctx: Ctx, mail: Mail, opts: { silent?: boolean;
     const anchors = trackingAnchors(mail);
     if (anchors.length) found = extractParcels(mail, ctx.timeZone, await opts.follow(anchors));
   }
-  if (opts.enrich && (found.length || looksLikeShipping(mail))) {
+  // Rules first: the LLM reads only what they cannot settle (see decide.ts).
+  const why = opts.enrich
+    ? llmNeeded(mail, found, (n) => !!parcelByNumber(ctx, n), ctx.llmWhen, (f) => !!trackerFor(f.carrier, ctx.trackers) && (!carrierOf(f.carrier)?.needsRef || !!f.ref))
+    : null;
+  if (why && opts.enrich) {
+    ctx.log(`mail: 1 read by the LLM (${why})`);
     try {
       found = await opts.enrich(mail, found);
     } catch (e) {
       ctx.log(`LLM reading failed, keeping what the rules found: ${e instanceof Error ? e.message : e}`);
     }
+  } else if (found.length) {
+    ctx.log(`mail: 1 read by the rules${opts.enrich ? '' : ' (no LLM set)'}`);
   }
   // Numbers found behind a link or by the LLM may belong to an ignored order too.
   if (isIgnored(ctx, found.map((f) => f.number))) return leaveAlone('it follows up on an ignored order');
