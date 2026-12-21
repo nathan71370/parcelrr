@@ -191,5 +191,9 @@ test('a carrier block that only says "in transit" does not hide a mail that says
 test('a delivery slot that "is available" is not a parcel waiting to be collected', () => {
   assert.notEqual(statusIn('L’heure estimée de livraison de votre colis est disponible', 'Bonjour, votre créneau de livraison est maintenant disponible. Consultez votre suivi.'), 'pickup');
   assert.equal(statusIn('Votre colis est disponible', ''), 'pickup');
+  // "Vous attendez" (you are waiting) is not "vous attend" (is waiting for you).
+  assert.equal(statusIn('Avis d’expédition et facture', 'Vous attendez certainement votre livraison avec impatience.\nVotre commande est en chemin.'), 'in_transit');
+  assert.equal(statusIn('', 'Votre colis vous attend au point relais.'), 'pickup');
+  assert.equal(statusIn('', 'Vos colis vous attendent en consigne.'), 'pickup');
   assert.equal(statusIn('Votre colis La Boutique est disponible en point relais', ''), 'pickup');
 });
