@@ -31,6 +31,9 @@ services:
       DELIVERED_KEEP_DAYS: "${DELIVERED_KEEP_DAYS:-14}"
       # Live tracking: La Poste's free API answers for Colissimo, Chronopost and tracked letters.
       LAPOSTE_API_KEY: "${LAPOSTE_API_KEY:-}"
+      # FedEx: the API key and secret key of a free project on developer.fedex.com (Track API).
+      FEDEX_API_KEY: "${FEDEX_API_KEY:-}"
+      FEDEX_SECRET_KEY: "${FEDEX_SECRET_KEY:-}"
       # Notifications, each optional: every channel filled in receives them.
       GOTIFY_URL: "${GOTIFY_URL:-}"
       GOTIFY_TOKEN: "${GOTIFY_TOKEN:-}"

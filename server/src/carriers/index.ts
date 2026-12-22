@@ -119,7 +119,7 @@ export const CARRIERS: Carrier[] = [
     page: (n) => `https://gls-group.com/FR/fr/suivi-colis/?match=${enc(n)}`,
   },
   {
-    key: 'fedex', name: 'FedEx',
+    key: 'fedex', name: 'FedEx', tracker: 'fedex',
     links: [/fedex\.com\/[^\s"'<>]*[?&](?:trknbr|tracknumbers|trackingnumber)=([0-9]{10,22})\b/i],
     mention: /fedex|\btnt\b/i,
     shape: /^[0-9]{10,22}$/,
