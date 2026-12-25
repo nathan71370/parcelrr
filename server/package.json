@@ -15,7 +15,7 @@
     "@anthropic-ai/sdk": "^1.21.0",
     "@hono/node-server": "^2.1.13",
     "@modelcontextprotocol/sdk": "^1.32.2",
-    "hono": "^5.0.3",
+    "hono": "^5.0.4",
     "imapflow": "^2.15.0",
     "mailparser": "^3.15.5",
     "zod": "^4.6.7"
