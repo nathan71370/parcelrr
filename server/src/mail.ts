@@ -8,7 +8,7 @@ import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import type { Ctx } from './ctx.ts';
 import { getSetting, setSetting } from './db.ts';
-import { bodyOf, codeIn, extractParcels, looksLikeShipping, trackingAnchors, type Found, type Mail } from './extract.ts';
+import { bodyOf, codeIn, extractParcels, isDropOffProof, looksLikeShipping, trackingAnchors, type Found, type Mail } from './extract.ts';
 import type { Follower } from './follow.ts';
 import { isIgnored, matchesIgnore, orderRefsIn, rememberIgnored } from './ignore.ts';
 import { ingestFound, parcelByNumber } from './parcels.ts';
@@ -117,6 +117,12 @@ export async function handleMail(ctx: Ctx, mail: Mail, opts: { silent?: boolean;
     return { created: 0, updated: 0 };
   };
   if (matchesIgnore(mail, ctx.ignoreText ?? [])) return leaveAlone('it holds a phrase of MAIL_IGNORE_TEXT');
+  // A parcel the owner sends is not one to wait for: its proof of drop-off and the mails that follow are left alone.
+  if (isDropOffProof(mail)) {
+    rememberIgnored(ctx, found.map((f) => f.number));
+    ctx.log('mail: 1 left alone (it is the proof of a parcel sent)');
+    return { created: 0, updated: 0 };
+  }
   if (isIgnored(ctx, [...orders, ...found.map((f) => f.number)])) return leaveAlone('it follows up on an ignored order');
   // Nothing written in the mail itself: the number may be behind its "track my order" link.
   if (!found.length && opts.follow && looksLikeShipping(mail)) {

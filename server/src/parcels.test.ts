@@ -319,3 +319,12 @@ test('two Amazon orders sent in one package become one parcel when the mail of t
   parcels = await stateOf(r);
   assert.deepEqual(parcels.map((p) => [p.number, p.status]), [[ORDER, 'delivered']]);
 });
+
+test('a parcel the owner sends is not followed, nor are the mails that follow about it', async () => {
+  const r = rig();
+  const carrier = { name: 'Mondial Relay', address: 'noreply@mondialrelay.example' };
+  assert.deepEqual(await handleMail(r.ctx, mail({ from: carrier, subject: 'Votre colis est entre de bonnes mains', text: 'Votre colis n° 12345678 déposé a été pris en charge. Cet email fait office de preuve de dépôt.' })), { created: 0, updated: 0 });
+  assert.deepEqual(await handleMail(r.ctx, mail({ from: carrier, subject: 'Votre colis 12345678 est disponible', text: 'Le colis n° 12345678 est disponible en point relais.', date: T0 + DAY })), { created: 0, updated: 0 });
+  assert.equal((await r.get('/api/state')).body.parcels.length, 0);
+  assert.equal(r.sent.length, 0);
+});
