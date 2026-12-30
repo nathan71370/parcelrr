@@ -244,6 +244,9 @@ export async function ingestFound(ctx: Ctx, f: Found, mail: { subject: string; d
 /** Records a carrier's answer. Notifies when the status moves. */
 export async function applyTracking(ctx: Ctx, p: Parcel, r: TrackResult, opts: { silent?: boolean } = {}): Promise<Parcel> {
   for (const e of r.events) addEvent(ctx, p.id, e.at, e.status, e.text, 'carrier');
+  // "Announced by the sender" recorded after a real scan is a date the carrier has since corrected (see laposte.ts).
+  ctx.db.prepare(`DELETE FROM events WHERE parcel_id = ?1 AND source = 'carrier' AND status = 'info_received'
+    AND at > (SELECT MIN(at) FROM events WHERE parcel_id = ?1 AND source = 'carrier' AND status IS NOT NULL AND status <> 'info_received')`).run(p.id);
   const last = r.events.reduce<TrackResult['events'][number] | null>((a, e) => (!a || e.at > a.at ? e : a), null);
   // No event yet (label printed, parcel not handed over): keep what the mail said.
   const status = last ? r.status : p.status;

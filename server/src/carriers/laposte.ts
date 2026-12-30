@@ -45,6 +45,13 @@ export function readShipment(s: RawShipment, timeZone: string): TrackResult {
       return at !== null && (code || text) ? [{ at, code, text: text || code, status: code ? statusOfCode(code) : null }] : [];
     })
     .sort((a, b) => b.at - a.at);
+  // "Being prepared by the sender" comes first by nature, but Chronopost dates it at the moment it announces for the
+  // delivery: left there, it would pass for the latest news on delivery day. It is put back just before the first scan.
+  const firstScan = events.filter((e) => e.code !== 'DR1').at(-1);
+  if (firstScan) {
+    for (const e of events) if (e.code === 'DR1' && e.at >= firstScan.at) e.at = firstScan.at - 60_000;
+    events.sort((a, b) => b.at - a.at);
+  }
   const last = events[0];
   let status: Status = last ? (last.status ?? 'in_transit') : 'pending';
   // La Poste closes the tracking on codes that are not a delivery: a parcel that went back is returned, any other delivered.

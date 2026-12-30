@@ -58,3 +58,16 @@ test('the API is asked with the key, and its errors are sorted', async () => {
   assert.equal(await kind(500, {}), 'unavailable');
   await assert.rejects(() => ok('TOO-SHORT', { lang: 'fr', timeZone: TZ }), /invalid_number/);
 });
+
+test('"being prepared by the sender" dated later than real scans is the first step, not the latest news', () => {
+  // Chronopost dates DR1 at the moment it announces for the delivery: the parcel must not go back to "announced".
+  const r = readShipment(shipment([
+    { code: 'DR1', label: "Colis en cours de préparation chez l'expéditeur", date: '2026-12-10T12:00:00+01:00' },
+    { code: 'MD1', label: 'Colis en cours de livraison par le livreur', date: '2026-12-10T07:21:00+01:00' },
+    { code: 'ET1', label: "Colis en cours d'acheminement", date: '2026-12-09T10:53:00+01:00' },
+  ], { holder: 3 }), TZ);
+  assert.equal(r.status, 'out_for_delivery');
+  const sorted = [...r.events].sort((a, b) => b.at - a.at);
+  assert.deepEqual(sorted.map((e) => e.status), ['out_for_delivery', 'in_transit', 'info_received']);
+  assert.ok(sorted[2].at < Date.parse('2026-12-09T10:53:00+01:00'));
+});
