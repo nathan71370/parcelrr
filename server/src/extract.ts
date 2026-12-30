@@ -20,6 +20,8 @@ export type Found = {
   /** what the mail gives to ask the carrier about this parcel, when its tracker needs more than the number */
   ref?: string | null;
   number: string;
+  /** other numbers the mail gives for the same parcel (a second order sent in the same package) */
+  also?: string[];
   carrier: string;
   url: string | null;
   merchant: string | null;
@@ -304,7 +306,12 @@ export function extractParcels(mail: Mail, timeZone = 'UTC', moreLinks: string[]
   const merchant = merchantOf(mail.from) ?? merchantNamed(shopIn(`${mail.subject}\n${withoutSteps(body).slice(0, 2000)}`));
   // A code belongs to one parcel: with several in the mail there is no telling which.
   const code = found.size === 1 && status !== 'delivered' ? codeIn(htmlToText(mail.html) || body) : null;
-  return [...found].slice(0, MAX_PER_MAIL).map(([number, f]) => ({ number, carrier: f.carrier, url: f.url, merchant: f.carrier === 'amazon' ? 'Amazon' : (merchantNamed(described.get(number)?.merchant) ?? merchant),
+  // Amazon sends several orders in one package: its mail then tracks one order and names another ("N° de commande").
+  // Only a mail about a package on its way says so; an order mail may list orders that travel apart.
+  const one = found.size === 1 ? [...found][0] : null;
+  const also = one && one[1].carrier === 'amazon' && status && status !== 'info_received'
+    ? [...new Set([...body.matchAll(/\b[0-9]{3}-[0-9]{7}-[0-9]{7}\b/g)].map((m) => m[0]))].filter((n) => n !== one[0]).slice(0, 4) : [];
+  return [...found].slice(0, MAX_PER_MAIL).map(([number, f]) => ({ number, ...(also.length ? { also } : {}), carrier: f.carrier, url: f.url, merchant: f.carrier === 'amazon' ? 'Amazon' : (merchantNamed(described.get(number)?.merchant) ?? merchant),
     status: statusOf(described.get(number)?.status ?? null, status),
     expectedDate: expectedDate ?? described.get(number)?.expectedDate ?? null,
     code, pickupPoint: described.get(number)?.pickupPoint ?? null,

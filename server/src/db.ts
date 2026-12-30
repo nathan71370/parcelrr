@@ -44,6 +44,9 @@ export function openDb(path: string): DatabaseSync {
     CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     -- Mails already handled (their Message-ID, never their content): a mail that comes twice counts once.
     CREATE TABLE IF NOT EXISTS mails_seen (id TEXT PRIMARY KEY, at INTEGER NOT NULL);
+    -- Other numbers that stand for a parcel: the shop's order number of a parcel followed by its carrier's number,
+    -- the second order sent in the same package (see parcels.ts, joinParcels).
+    CREATE TABLE IF NOT EXISTS aliases (number TEXT PRIMARY KEY COLLATE NOCASE, parcel_id INTEGER NOT NULL REFERENCES parcels(id) ON DELETE CASCADE);
     -- Order and tracking numbers of the mails left alone (MAIL_IGNORE_TEXT), so their follow-ups are left alone too.
     CREATE TABLE IF NOT EXISTS ignored_refs (ref TEXT PRIMARY KEY, at INTEGER NOT NULL);
   `);

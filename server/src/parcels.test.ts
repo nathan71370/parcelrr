@@ -239,3 +239,83 @@ test('a parcel that goes out with its window already known says both in one noti
   assert.deepEqual(r.sent.map((n) => n.kind), ['out_for_delivery']);
   assert.match(r.sent[0].message, /Livraison entre 12:00 et 14:00/);
 });
+
+// Amazon follows an order by its order number; another carrier's mails only know their own number.
+const ORDER = '123-1234567-1234567';
+const amazon = (subject: string, date: number, order = ORDER) => mail({
+  from: { name: 'Amazon.fr', address: 'confirmation-commande@amazon.example' }, subject, date,
+  text: `N° de commande\n${order}\n\nSuivez le colis\nhttps://www.amazon.fr/progress-tracker/package?_encoding=UTF8&orderId=${order}&packageIndex=0&shipmentId=AbCdEf123`,
+});
+const viaSeller = (subject: string, date: number, number = 'XX123456789FR') => mail({
+  from: { name: 'no-reply', address: 'no-reply@amazon.example' }, subject: `[IMPORTANT]${subject} ${number}`, date,
+  text: `Vous avez reçu un message de la part du vendeur Amazon — La Boutique\n\nBonjour, Votre colis ${number} est en chemin. ( https://www.chronopost.fr/tracking-no-cms/suivi-page?listeNumerosLT=${number}&langue=fr_FR )`,
+});
+const stateOf = async (r: ReturnType<typeof rig>) => (await r.get('/api/state')).body.parcels as { id: number; number: string; carrier: string; status: string; url: string }[];
+
+test('an Amazon order another carrier delivers is one parcel: the carrier wrote before Amazon said shipped', async () => {
+  const r = rig();
+  await handleMail(r.ctx, amazon('Commandé : « Un article... »', T0));
+  await handleMail(r.ctx, viaSeller('Votre colis  est en chemin', T0 + 2 * DAY));
+  assert.equal((await stateOf(r)).length, 2);
+  await handleMail(r.ctx, amazon('Expédié : "Un article..."', T0 + 2 * DAY + HOUR));
+  const parcels = await stateOf(r);
+  assert.deepEqual(parcels.map((p) => [p.number, p.carrier, p.status]), [['XX123456789FR', 'chronopost', 'in_transit']]);
+  const { events } = (await r.get(`/api/parcels/${parcels[0].id}`)).body;
+  assert.deepEqual(events.map((e: { text: string }) => e.text).sort(), ['Mail : Commandé : « Un article... »', 'Mail : Expédié : "Un article..."', 'Mail : [IMPORTANT]Votre colis  est en chemin XX123456789FR'].sort());
+});
+
+test('the carrier writing after Amazon said shipped joins the order without a "new parcel" notification', async () => {
+  const r = rig();
+  await handleMail(r.ctx, amazon('Expédié : "Un article..."', T0));
+  await handleMail(r.ctx, viaSeller('Votre colis  est en chemin', T0 + HOUR));
+  assert.deepEqual((await stateOf(r)).map((p) => p.number), ['XX123456789FR']);
+  assert.deepEqual(r.sent.map((n) => n.kind), ['new']);
+});
+
+test('Amazon\'s later mails find the joined parcel by its order number', async () => {
+  const r = rig();
+  await handleMail(r.ctx, amazon('Expédié : "Un article..."', T0));
+  await handleMail(r.ctx, viaSeller('Votre colis  est en chemin', T0 + HOUR));
+  await handleMail(r.ctx, amazon('Livré : « Un article... »', T0 + DAY));
+  const parcels = await stateOf(r);
+  assert.deepEqual(parcels.map((p) => [p.number, p.status]), [['XX123456789FR', 'delivered']]);
+  assert.match(parcels[0].url, /chronopost/);
+  assert.equal((await r.get(`/api/parcels?number=${ORDER}`)).body.parcels[0].number, 'XX123456789FR');
+});
+
+test('an order is not joined when there is no telling which, or when the mails are far apart', async () => {
+  let r = rig();
+  await handleMail(r.ctx, amazon('Expédié : "Un article..."', T0));
+  await handleMail(r.ctx, amazon('Expédié : "Un autre..."', T0 + HOUR, '123-7654321-7654321'));
+  await handleMail(r.ctx, viaSeller('Votre colis  est en chemin', T0 + 2 * HOUR));
+  assert.equal((await stateOf(r)).length, 3);
+  r = rig();
+  await handleMail(r.ctx, amazon('Expédié : "Un article..."', T0));
+  await handleMail(r.ctx, viaSeller('Votre colis  est en chemin', T0 + DAY));
+  assert.equal((await stateOf(r)).length, 2);
+});
+
+test('an order Amazon delivers itself is left alone', async () => {
+  const r = rig();
+  await handleMail(r.ctx, amazon('Expédié : "Un article..."', T0));
+  await handleMail(r.ctx, amazon('En cours de livraison : « Un article... »', T0 + HOUR));
+  await handleMail(r.ctx, viaSeller('Votre colis  est en chemin', T0 + 2 * HOUR));
+  assert.equal((await stateOf(r)).length, 2);
+});
+
+test('two Amazon orders sent in one package become one parcel when the mail of the package names both', async () => {
+  const r = rig();
+  const OTHER_ORDER = '123-7654321-7654321';
+  await handleMail(r.ctx, amazon('Expédié : "Un article..."', T0));
+  await handleMail(r.ctx, amazon('Expédié : "Un autre..."', T0 + HOUR, OTHER_ORDER));
+  assert.equal((await stateOf(r)).length, 2);
+  const both = amazon('En cours de livraison : « Un article... » et 1 article en plus', T0 + DAY);
+  await handleMail(r.ctx, { ...both, text: both.text.replace(`N° de commande\n${ORDER}`, `N° de commande\n${OTHER_ORDER}`) });
+  let parcels = await stateOf(r);
+  assert.deepEqual(parcels.map((p) => [p.number, p.status]), [[ORDER, 'out_for_delivery']]);
+  assert.equal((await r.get(`/api/parcels/${parcels[0].id}`)).body.events.length, 3);
+  // A later mail about the other order alone is still this parcel.
+  await handleMail(r.ctx, amazon('Livré : « Un autre... »', T0 + DAY + HOUR, OTHER_ORDER));
+  parcels = await stateOf(r);
+  assert.deepEqual(parcels.map((p) => [p.number, p.status]), [[ORDER, 'delivered']]);
+});

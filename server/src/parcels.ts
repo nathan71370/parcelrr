@@ -35,8 +35,10 @@ export function oneParcel(ctx: Ctx, id: number): Parcel | undefined {
   const r = ctx.db.prepare('SELECT * FROM parcels WHERE id = ?').get(id) as Row | undefined;
   return r && toParcel(r, ctx);
 }
+/** The parcel a number stands for: its tracking number, or the order number it was first known by. */
 export function parcelByNumber(ctx: Ctx, number: string): Parcel | undefined {
-  const r = ctx.db.prepare('SELECT * FROM parcels WHERE number = ?').get(number) as Row | undefined;
+  const r = (ctx.db.prepare('SELECT * FROM parcels WHERE number = ?').get(number)
+    ?? ctx.db.prepare('SELECT p.* FROM parcels p JOIN aliases a ON a.parcel_id = p.id WHERE a.number = ?').get(number)) as Row | undefined;
   return r && toParcel(r, ctx);
 }
 /** What a mail gave to ask the carrier about a parcel. Kept on the server: it opens the carrier's page for that parcel. */
@@ -105,6 +107,74 @@ export function insertParcel(ctx: Ctx, n: NewParcel, at = ctx.now()): Parcel {
 const rank = (s: Status): number => STATUSES.indexOf(s);
 
 /**
+ * Two parcels that turn out to be one: `keepId` stays and takes the other's history; the other's number (and the
+ * numbers it already stood for) lead to it from now on. Returns the number that went.
+ */
+function joinParcels(ctx: Ctx, keepId: number, goneId: number): string | null {
+  const gone = ctx.db.prepare('SELECT * FROM parcels WHERE id = ?').get(goneId) as Row;
+  const keep = ctx.db.prepare('SELECT * FROM parcels WHERE id = ?').get(keepId) as Row;
+  ctx.db.prepare('UPDATE OR IGNORE events SET parcel_id = ? WHERE parcel_id = ?').run(keepId, goneId);
+  ctx.db.prepare('UPDATE aliases SET parcel_id = ? WHERE parcel_id = ?').run(keepId, goneId);
+  ctx.db.prepare('DELETE FROM parcels WHERE id = ?').run(goneId);
+  if (gone.number) ctx.db.prepare('INSERT OR REPLACE INTO aliases (number, parcel_id) VALUES (?, ?)').run(gone.number, keepId);
+  ctx.db.prepare('UPDATE parcels SET title = ?, expected_date = ?, created_at = ?, updated_at = ? WHERE id = ?')
+    .run(keep.title ?? gone.title, keep.expected_date ?? gone.expected_date, Math.min(keep.created_at, gone.created_at), ctx.now(), keepId);
+  return gone.number;
+}
+
+/**
+ * Another number a mail gives for the same parcel (two Amazon orders sent in one package: the mail that announces
+ * the package names both). The parcel that number had, if any, is joined to this one.
+ */
+export function addAlias(ctx: Ctx, id: number, number: string): void {
+  const other = parcelByNumber(ctx, number);
+  if (other?.id === id) return;
+  // Only two orders of the same shop are joined on a mail's word: never a parcel a carrier follows.
+  if (other && (other.carrier !== oneParcel(ctx, id)?.carrier || other.number !== number)) return;
+  if (other) {
+    joinParcels(ctx, id, other.id);
+    ctx.log(`orders ${number} and ${oneParcel(ctx, id)?.number} travel in one package: joined`);
+  } else ctx.db.prepare('INSERT OR REPLACE INTO aliases (number, parcel_id) VALUES (?, ?)').run(number, id);
+}
+
+/** The shop's shipping mail and the carrier's first mail about the same parcel come within this of each other. */
+const PAIR_WINDOW_MS = 6 * 3_600_000;
+
+/**
+ * Amazon names an order by its order number and tells nothing of the carrier; when another carrier delivers it,
+ * that carrier's mails speak of their own number and nothing of the order. Nothing written links the two, only the
+ * moment: the order was shipped when the carrier first wrote. When exactly one order and one carrier parcel fit,
+ * they are one parcel: the carrier's, which keeps the order number (`order_ref`) so Amazon's later mails find it.
+ * Returns the parcel that stays, or null when nothing was joined.
+ */
+export function pairWithOrder(ctx: Ctx, id: number): Parcel | null {
+  // An order Amazon says it shipped, and nothing more since: once Amazon announces the delivery, it delivers itself.
+  const orders = (shippedAt: number | null, orderId: number | null) => ctx.db.prepare(`
+    SELECT p.id, MIN(e.at) AS at FROM parcels p JOIN events e ON e.parcel_id = p.id AND e.source = 'mail' AND e.status = 'in_transit'
+    WHERE p.carrier = 'amazon' AND p.status = 'in_transit' AND p.archived = 0 AND p.source = 'mail' AND (?2 IS NULL OR p.id = ?2)
+    GROUP BY p.id HAVING ?1 IS NULL OR ABS(MIN(e.at) - ?1) <= ${PAIR_WINDOW_MS}`).all(shippedAt, orderId) as { id: number; at: number }[];
+  // A parcel another carrier's mail brought, sent by Amazon or one of its sellers, not joined to an order yet.
+  const carried = (firstAt: number | null, parcelId: number | null) => ctx.db.prepare(`
+    SELECT p.id, MIN(e.at) AS at FROM parcels p JOIN events e ON e.parcel_id = p.id AND e.source = 'mail'
+    WHERE p.carrier <> 'amazon' AND p.merchant = 'Amazon' AND p.archived = 0 AND p.source = 'mail' AND NOT EXISTS (SELECT 1 FROM aliases a WHERE a.parcel_id = p.id) AND (?2 IS NULL OR p.id = ?2)
+    GROUP BY p.id HAVING ?1 IS NULL OR ABS(MIN(e.at) - ?1) <= ${PAIR_WINDOW_MS}`).all(firstAt, parcelId) as { id: number; at: number }[];
+  const asOrder = orders(null, id)[0];
+  const asCarried = asOrder ? undefined : carried(null, id)[0];
+  if (!asOrder && !asCarried) return null;
+  const others = asOrder ? carried(asOrder.at, null) : orders(asCarried!.at, null);
+  // Two that fit: no telling which, both stay.
+  if (others.length !== 1) return null;
+  const orderId = asOrder ? asOrder.id : others[0].id;
+  const keepId = asOrder ? others[0].id : asCarried!.id;
+  // The other side must see only one fit too: an order shipped between two carrier mails belongs to neither for sure.
+  if ((asOrder ? orders(others[0].at, null) : carried(others[0].at, null)).length !== 1) return null;
+  const gone = joinParcels(ctx, keepId, orderId);
+  const keep = oneParcel(ctx, keepId)!;
+  ctx.log(`order ${gone} and ${keep.carrier} ${keep.number} are one parcel: joined`);
+  return oneParcel(ctx, keepId)!;
+}
+
+/**
  * A parcel found in a mail: created if new, else completed. What the mail says about the status only counts
  * while no carrier answers for the parcel, and only moves it forward. `silent` skips the notifications
  * (first reading of a mailbox, which replays weeks of old mails).
@@ -121,21 +191,27 @@ export async function ingestFound(ctx: Ctx, f: Found, mail: { subject: string; d
     addEvent(ctx, p.id, mail.date, status, m.event.mail(subject), 'mail');
     const created = oneParcel(ctx, p.id)!;
     // A carrier that answers says more right away: one notification, with what it said.
+    for (const a of f.also ?? []) addAlias(ctx, p.id, a);
     const fresh = isFinal(status) ? created : await checkParcel(ctx, created, { silent: true });
+    // The carrier's side of an order already followed is not a new parcel: only real news is told.
+    const joined = pairWithOrder(ctx, fresh.id);
     if (!opts.silent) {
       const kind = kindOf(fresh.status);
-      await notifyParcel(ctx, fresh, !kind || kind === 'in_transit' ? 'new' : kind);
+      if (!joined) await notifyParcel(ctx, fresh, !kind || kind === 'in_transit' ? 'new' : kind);
+      else if (kind && kind !== 'in_transit') await notifyParcel(ctx, joined, kind);
     }
     return 'created';
   }
   addEvent(ctx, existing.id, mail.date, f.status, m.event.mail(subject), 'mail');
+  // Found by its order number: the shop's mail about a parcel that is followed by its carrier's number.
+  const byOrder = existing.number !== f.number;
   const answered = existing.live && existing.checkedAt !== null && !existing.checkError;
   const sets: string[] = [];
   const values: (string | number | null)[] = [];
   const set = (col: string, v: string | number | null) => { sets.push(`${col} = ?`); values.push(v); };
   if (!existing.merchant && f.merchant) set('merchant', f.merchant);
-  if (existing.carrier === OTHER && f.carrier !== OTHER) set('carrier', f.carrier);
-  if ((!existing.url || (existing.source === 'mail' && carrierOf(f.carrier)?.keepLink)) && f.url && f.url !== existing.url) set('url', f.url);
+  if (!byOrder && existing.carrier === OTHER && f.carrier !== OTHER) set('carrier', f.carrier);
+  if (!byOrder && (!existing.url || (existing.source === 'mail' && carrierOf(f.carrier)?.keepLink)) && f.url && f.url !== existing.url) set('url', f.url);
   // The code is kept whoever follows the parcel: only the mail has it.
   const newCode = !!f.code && f.code !== existing.code && !existing.archived && !isFinal(existing.status);
   if (newCode) set('code', f.code);
@@ -160,6 +236,8 @@ export async function ingestFound(ctx: Ctx, f: Found, mail: { subject: string; d
     const kind = (moved && kindOf(moved)) ?? (newCode ? (after.status === 'pickup' ? 'pickup' as const : 'out_for_delivery' as const) : null);
     if (kind && !opts.silent) await notifyParcel(ctx, after, kind);
   }
+  if (!byOrder) for (const a of f.also ?? []) addAlias(ctx, existing.id, a);
+  pairWithOrder(ctx, existing.id);
   return 'updated';
 }
 
