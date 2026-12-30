@@ -246,7 +246,8 @@ export function describedIn(html: string, timeZone = 'UTC'): Described[] {
     const place = obj(o.deliveryAddress);
     const pickupPoint = status === 'pickup' ? [str(place.name), str(place.streetAddress), [str(place.postalCode), str(place.addressLocality)].filter(Boolean).join(' ')].filter(Boolean).join(', ') : '';
     const arrival = Date.parse(str(o.expectedArrivalUntil) || str(o.expectedArrivalFrom));
-    const url = str(o.trackingUrl);
+    // Some carriers write the link as they would in a web page ("&amp;", "&#x3D;").
+    const url = decodeEntities(str(o.trackingUrl));
     out.push({
       number, url: /^https:\/\/\S+$/i.test(url) ? url : null, carrier: str(obj(o.carrier).name),
       merchant: str(obj(order.merchant).name) || str(obj(o.originAddress).name) || null,
@@ -262,6 +263,9 @@ export function describedIn(html: string, timeZone = 'UTC'): Described[] {
 /** "MOTOBLOUZ" → "Motoblouz": a name shouted in capitals is written as a name. */
 const merchantNamed = (name: string | null | undefined): string | null =>
   !name ? null : (/[a-z]/.test(name) ? name : name.toLowerCase().replace(/(^|[\s-])\p{L}/gu, (c) => c.toUpperCase())).slice(0, 60);
+
+// The proof one gets for a parcel one has just sent: "votre colis déposé a été pris en charge", "preuve de dépôt".
+const DROPPED_OFF = /preuve de d[ée]p[ôo]t|colis[^\n.!?]{0,40} d[ée]pos[ée] a (?:bien )?[ée]t[ée] pris en charge|(?:avez|as) (?:bien )?d[ée]pos[ée] (?:votre|ton|un|le) colis|proof of (?:deposit|drop-?off|postage)|(?:you(?: have|['’]ve)?|was) dropped off/i;
 
 export const MAX_PER_MAIL = 5;
 
@@ -300,21 +304,25 @@ export function extractParcels(mail: Mail, timeZone = 'UTC', moreLinks: string[]
   }
   if (looksLikeShipping(mail)) for (const re of BARE) for (const m of `${mail.subject}\n${body}`.matchAll(re)) add(m[0]);
   if (!found.size) return [];
-  const status = statusIn(mail.subject, body);
+  const words = statusIn(mail.subject, body);
+  // A parcel one sends is on its way: nothing waits for its sender, whatever the carrier's block says of the
+  // recipient's pickup point.
+  const sent = DROPPED_OFF.test(`${mail.subject}\n${body.slice(0, 4000)}`);
+  const status = sent && (!words || words === 'pickup') ? 'in_transit' : words;
   const expectedDate = status === 'delivered' ? null : expectedDateIn(`${mail.subject}\n${body}`, dayIn(mail.date, timeZone));
   // A shop names itself by its sender; a carrier's mail may name the shop in its words.
   const merchant = merchantOf(mail.from) ?? merchantNamed(shopIn(`${mail.subject}\n${withoutSteps(body).slice(0, 2000)}`));
   // A code belongs to one parcel: with several in the mail there is no telling which.
-  const code = found.size === 1 && status !== 'delivered' ? codeIn(htmlToText(mail.html) || body) : null;
+  const code = found.size === 1 && status !== 'delivered' && !sent ? codeIn(htmlToText(mail.html) || body) : null;
   // Amazon sends several orders in one package: its mail then tracks one order and names another ("N° de commande").
   // Only a mail about a package on its way says so; an order mail may list orders that travel apart.
   const one = found.size === 1 ? [...found][0] : null;
   const also = one && one[1].carrier === 'amazon' && status && status !== 'info_received'
     ? [...new Set([...body.matchAll(/\b[0-9]{3}-[0-9]{7}-[0-9]{7}\b/g)].map((m) => m[0]))].filter((n) => n !== one[0]).slice(0, 4) : [];
   return [...found].slice(0, MAX_PER_MAIL).map(([number, f]) => ({ number, ...(also.length ? { also } : {}), carrier: f.carrier, url: f.url, merchant: f.carrier === 'amazon' ? 'Amazon' : (merchantNamed(described.get(number)?.merchant) ?? merchant),
-    status: statusOf(described.get(number)?.status ?? null, status),
+    status: sent ? status : statusOf(described.get(number)?.status ?? null, status),
     expectedDate: expectedDate ?? described.get(number)?.expectedDate ?? null,
-    code, pickupPoint: described.get(number)?.pickupPoint ?? null,
+    code, pickupPoint: sent ? null : (described.get(number)?.pickupPoint ?? null),
     // The key of the carrier's own page is only trusted when the mail is about one parcel.
     ref: f.carrier === 'gls' && found.size === 1 ? glsRefIn(linksOf(mail)) : null,
   }));

@@ -197,3 +197,15 @@ test('a delivery slot that "is available" is not a parcel waiting to be collecte
   assert.equal(statusIn('', 'Vos colis vous attendent en consigne.'), 'pickup');
   assert.equal(statusIn('Votre colis La Boutique est disponible en point relais', ''), 'pickup');
 });
+
+test('the proof of a parcel dropped off is a parcel on its way, not one to collect', () => {
+  // Mondial Relay describes the parcel one has just sent as "pickup available", at the recipient's locker.
+  const ld = { '@context': 'http://schema.org', '@type': 'ParcelDelivery', trackingNumber: '12345678', trackingUrl: 'https://www.mondialrelay.com/public/permanent/notification.aspx?ens&#x3D;XX&amp;exp&#x3D;12345678&amp;pays&#x3D;FR',
+    carrier: { '@type': 'Organization', name: 'Mondial Relay' }, deliveryAddress: { name: 'LOCKER 24/7 SUPERMARCHÉ', streetAddress: '1 rue de la Gare', postalCode: '75001', addressLocality: 'Paris' },
+    partOfOrder: { '@type': 'Order', merchant: { name: 'La Brocante' }, orderStatus: 'https://schema.org/OrderPickupAvailable' } };
+  const html = `<div>Il sera livré dans les meilleurs délais</div><div>Votre colis n° 12345678 déposé a été pris en charge.</div><div>Cet email fait office de preuve de dépôt.</div><script type="application/ld+json">${JSON.stringify(ld)}</script>`;
+  const [p] = extractParcels(mail({ from: { name: 'Mondial Relay', address: 'noreply@mondialrelay.example' }, subject: 'Votre colis est entre de bonnes mains', html }));
+  assert.deepEqual([p.number, p.status, p.pickupPoint, p.code], ['12345678', 'in_transit', null, null]);
+  // The link of the block is written for a web page: its entities are read.
+  assert.equal(p.url, 'https://www.mondialrelay.com/public/permanent/notification.aspx?ens=XX&exp=12345678&pays=FR');
+});
