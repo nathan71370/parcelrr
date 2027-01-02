@@ -76,7 +76,8 @@ export type Setup = {
   mcp: boolean;
 };
 
-export type State = { parcels: Parcel[]; today: string; setup: Setup; notify: NotifyPrefs };
+/** `homeHref`: where the home button of the header leads; no button without it. */
+export type State = { parcels: Parcel[]; today: string; setup: Setup; notify: NotifyPrefs; homeHref?: string };
 
 /** The short answer to "what is coming today?", for a morning summary or another app. */
 export type Today = { today: string; arriving: Parcel[]; pickup: Parcel[]; problems: Parcel[] };

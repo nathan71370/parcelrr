@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { createTheme } from '@azrodorza/inkrr';
-import { LangToggle, ThemeToggle } from '@azrodorza/inkrr/react';
+import { HomeLink, LangToggle, ThemeToggle } from '@azrodorza/inkrr/react';
 import { lang, langStore, t } from './i18n.ts';
 import { dayLabel, groupParcels, slotLabel, tileOf } from './labels.ts';
 import { AddSheet, ParcelSheet, SettingsSheet } from './Sheets.tsx';
@@ -62,6 +62,7 @@ export function App() {
   const today = useApp((s) => s.today);
   const parcels = useApp((s) => s.parcels);
   const setup = useApp((s) => s.setup);
+  const homeHref = useApp((s) => s.homeHref);
   const refreshing = useApp((s) => s.refreshing);
   const error = useApp((s) => s.error);
   const parcel = useUi((s) => s.parcel);
@@ -100,6 +101,7 @@ export function App() {
       <header className="bar">
         <span className="wordmark">Parcelrr</span>
         <div className="top-tools">
+          {homeHref && <HomeLink href={homeHref} lang={lang} />}
           <button type="button" className="btn btn-sm bar-add" onClick={openAdd}><Icon><path d="M10 4v12M4 10h12" /></Icon><span>{t.addShort}</span></button>
           <button type="button" className="round" data-busy={refreshing || undefined} onClick={() => void appStore.getState().refresh()} aria-label={t.refresh} title={t.refresh} disabled={refreshing}>
             <Icon><path d="M16.5 10a6.5 6.5 0 1 1-2-4.7M16.5 3.5v3.3h-3.3" /></Icon>

@@ -139,6 +139,7 @@ Everything is set through environment variables; [`.env.example`](.env.example) 
 | `LLM_API_KEY`, `LLM_PROVIDER`, `LLM_BASE_URL`, `LLM_MODEL` | AI reading of unclear mails: an Anthropic key, or any OpenAI-compatible service. The text of shipping mails is then sent to that service. | off |
 | `LLM_WHEN` | `needed`: the rules read first and the LLM is asked only about a mail they cannot settle (no tracking number in a mail that announces a shipment, unknown carrier, no status, shop not named on a new parcel). `always`: every mail that looks like a shipment is sent. The log says which read each mail, and why. | `needed` |
 | `MCP_TOKEN` | Switches on the MCP server on `/mcp` and the mail push on `POST /api/mail`, both protected by this token. | off |
+| `HOME_URL` | Address of a start page listing your apps: a home button in the header leads there. | no button |
 | `PARCELRR_TZ` | Time zone that decides what "today" is. | `Europe/Paris` |
 | `PARCELRR_LANG` | Language of notifications, `en` or `fr`. | `en` |
 

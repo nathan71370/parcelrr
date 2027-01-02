@@ -59,6 +59,13 @@ try {
   process.exit(1);
 }
 
+// The home button of the header leaves for this address (a start page listing the apps); none without it.
+const homeHref = env('HOME_URL');
+if (homeHref && !/^https?:\/\//.test(homeHref)) {
+  console.error(`HOME_URL=${homeHref} is not an http(s) address.`);
+  process.exit(1);
+}
+
 const followLinks = env('MAIL_FOLLOW_LINKS') === 'true';
 const llmKey = env('LLM_API_KEY');
 const llmProvider = llmKey ? providerOf(llmKey, env('LLM_PROVIDER')) : undefined;
@@ -79,7 +86,7 @@ const enrich = llm ? createEnricher(llm, timeZone) : undefined;
 const follow = followLinks ? createFollower() : undefined;
 const { app, refresh } = createApp({
   db, staticDir, timeZone, lang, trackers, channels, llm: !!llm, mcpToken, log, enrich, follow, ignoreText, llmWhen,
-  keepDays: num('DELIVERED_KEEP_DAYS', 14, 1),
+  keepDays: num('DELIVERED_KEEP_DAYS', 14, 1), homeHref,
   mail: mailboxes.length ? (ctx) => createMailReader(ctx, mailboxes, enrich, follow) : undefined,
 });
 

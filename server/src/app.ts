@@ -35,6 +35,8 @@ export interface AppOptions {
   mcpToken?: string;
   /** delivered parcels are archived after this many days */
   keepDays?: number;
+  /** where the home button of the header leads; no button without it */
+  homeHref?: string;
   log?: (message: string) => void;
   /** phrases of MAIL_IGNORE_TEXT, already folded: a mail that holds one is left alone, and so are its follow-ups */
   ignoreText?: string[];
@@ -95,7 +97,7 @@ export function createApp(opts: AppOptions) {
     llm: !!opts.llm,
     mcp: !!opts.mcpToken,
   });
-  const readState = (): State => ({ parcels: allParcels(ctx), today: ctx.today(), setup: setup(), notify: notifyPrefs(ctx) });
+  const readState = (): State => ({ parcels: allParcels(ctx), today: ctx.today(), setup: setup(), notify: notifyPrefs(ctx), homeHref: opts.homeHref });
 
   const app = new Hono();
   app.get('/api/health', (c) => c.json({ ok: true }));

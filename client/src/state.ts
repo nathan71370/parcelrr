@@ -8,6 +8,8 @@ export type AppState = {
   parcels: Parcel[];
   today: string;
   setup: Setup | null;
+  /** where the home button of the header leads; no button without it */
+  homeHref?: string;
   notify: NotifyPrefs;
   loaded: boolean;
   /** a round of news (mails + carriers) is running */

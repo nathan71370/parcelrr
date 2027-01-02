@@ -328,3 +328,8 @@ test('a parcel the owner sends is not followed, nor are the mails that follow ab
   assert.equal((await r.get('/api/state')).body.parcels.length, 0);
   assert.equal(r.sent.length, 0);
 });
+
+test('the home address set for the instance reaches the client, and is absent without one', async () => {
+  assert.equal((await rig().get('/api/state')).body.homeHref, undefined);
+  assert.equal((await rig({ homeHref: 'https://start.example.com' }).get('/api/state')).body.homeHref, 'https://start.example.com');
+});

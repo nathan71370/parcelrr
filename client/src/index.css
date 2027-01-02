@@ -105,6 +105,12 @@
   .parcel-end { grid-column: 2; grid-auto-flow: column; justify-content: start; justify-items: start; align-items: center; gap: 10px; text-align: left; }
   .toast { bottom: calc(20px + env(safe-area-inset-bottom)); }
 }
+/* A narrow phone: the wordmark and up to six round tools stay on one line. */
+@media (max-width: 400px) {
+  .bar { gap: 6px; }
+  .bar .wordmark { font-size: 20px; }
+  .top-tools { gap: 4px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .round[data-busy] svg { animation: none; }
 }

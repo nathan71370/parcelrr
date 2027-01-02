@@ -52,6 +52,8 @@ services:
       # MCP server on /mcp for an AI assistant, optional: off while the token is empty.
       MCP_TOKEN: "${MCP_TOKEN:-}"
       MAIL_IGNORE_TEXT: "${MAIL_IGNORE_TEXT:-}"
+      # Home button in the header, optional: the address of a start page listing your apps.
+      HOME_URL: "${HOME_URL:-}"
     volumes:
       - parcelrr-data:/data
     networks:
